@@ -89,7 +89,7 @@ lives in each capability spec's §1 *Purpose* and in [`CHANGELOG.md`](CHANGELOG.
 
 | Proposal | Status | Targets | Summary |
 |---|---|---|---|
-| [0129](proposals/0129-llm-provider-prompt-caching.md) | Draft | llm-provider §3, §4, §6, §7, §8.1, §8.2, §8.3, §10; observability §3.4, §5.5, §8.2, §8.4.3; graph-engine §6; conformance-adapter §5.1, §5.5, §8.4 | One way to turn on prompt caching and mark cache breakpoints on every mapping: a `prompt_cache` `RuntimeConfig` field and a `cache_breakpoint` marker on messages, blocks and tools, sent by the Anthropic and OpenAI mappings. Fixes Anthropic's `prompt_tokens`, which leaves out cached tokens. Langfuse prices cache reads and writes at their own rates, and traces record the cache settings. |
+| [0129](proposals/0129-llm-provider-prompt-caching.md) | Draft | llm-provider §3, §4, §6, §7, §8.1, §8.2, §8.3, §10; observability §3.4, §5.5, §8.2, §8.4.3, §8.7, §8.10; graph-engine §6; retrieval-provider §10; conformance-adapter §5.1, §5.5, §5.16, §8.4 | One way to turn on prompt caching and mark cache breakpoints on every mapping: a `prompt_cache` `RuntimeConfig` field and a `cache_breakpoint` marker on messages, blocks and tools, sent by the Anthropic and OpenAI mappings. Fixes Anthropic's `prompt_tokens`, which leaves out cached tokens. Langfuse prices cache reads and writes at their own rates, and traces record the cache settings. |
 
 See [`proposals/`](proposals/) for the full history.
 
