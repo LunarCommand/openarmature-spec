@@ -609,8 +609,9 @@ A `prompt_cache.ttl` that is present and not `null` MUST be `"short"` or `"long"
 absent, per *Null-skip semantics* below. A call that breaks either rule MUST be rejected at pre-send
 validation with `provider_invalid_request` (§7). The same `ttl` rule binds a cache breakpoint marker (§3).
 A `prompt_cache` with a subkey other than these two, or one that is neither a record nor `null`, is
-unspecified. Beyond a malformed value, `prompt_cache` causes a rejection only through the managed-field
-rules, when an extras key conflicts with a field it produces (§8.1.1, §8.2.1), as for any declared field.
+unspecified. Beyond a malformed value, `prompt_cache` can cause a rejection only through §8.2.1's
+four-breakpoint limit, which counts the automatic breakpoint, and through the managed-field rules, when an
+extras key conflicts with a field it produces (§8.1.1, §8.2.1), as for any declared field.
 
 **Extras container.** Implementations **MUST** carry a call's undeclared fields in a container on the
 config record that is distinct from, and addressable separately from, its declared fields, so that a caller
