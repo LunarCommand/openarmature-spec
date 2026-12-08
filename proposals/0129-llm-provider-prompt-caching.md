@@ -1,6 +1,6 @@
 # 0129: Prompt Caching Across Providers
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-11-17
 - **Targets:**
@@ -26,7 +26,8 @@
     say an `assistant` message's surviving text blocks join in order with no separator, and one on which a
     breakpoint lands sends one text part per text block instead; a message
     marker goes on the message's last content part; a marker on a `Tool` has no wire form; *Declared-field
-    realizations* says managed while the mapping produces the field); modifies §8.1.2
+    realizations* says managed while the mapping produces the field); modifies §8.1.1.1 (a marked block's
+    entry carries `prompt_cache_breakpoint`); modifies §8.1.2
     (`usage.cache_creation_tokens` ← `prompt_tokens_details.cache_write_tokens`); modifies §8.1.5.1 (on this
     mapping, when the caller marked a system message, the schema directive goes in a system message of its
     own directly after the last marked one, an exception to the placement the fallback otherwise leaves to
@@ -35,7 +36,8 @@
     marked tool or block, or on a marked message's last block that can carry it, `tool_use` blocks included;
     a marked `system` message sends `system` as one text block per system message; a request with more
     than four breakpoints is rejected before sending; *Declared-field realizations* as in §8.1.1); modifies
-    §8.2.1.1 (a marked message with non-empty string content goes out as a one-block array); modifies
+    §8.2.1.1 (a marked message with non-empty string content sends it as a text block, and a marked
+    block's entry carries `cache_control`); modifies
     §8.2.2 (`usage` counts cache reads and writes in `prompt_tokens` and maps them to `cached_tokens` and
     `cache_creation_tokens`, and the one-hour writes to `cache_creation_long_ttl_tokens`, replacing the
     cache-token note; a `null` cache counter counts as not carried); modifies §8.2.5.1 (the
@@ -58,8 +60,8 @@
     it reports cache reads and writes as their own keys, `input_cache_read`, `input_cache_creation` and, for
     long-lifetime writes, `input_cache_creation_1h`, and `input` leaves them out; `total` is the provider's
     total, not a sum; the cache settings map to `generation.modelParameters` and the marker locators to
-    `generation.metadata`); modifies §8.7 (`usageDetails` replaces `usage` in its list of the fields it
-    emits regardless of the payload flag); modifies §8.10 (the cost bullet names Langfuse's `usageDetails`
+    `generation.metadata`); modifies §8.7 (`usageDetails` replaces `usage`, and `metadata.cache_breakpoints`
+    joins, in its list of the fields it emits regardless of the payload flag); modifies §8.10 (the cost bullet names Langfuse's `usageDetails`
     map, not its `usage` shape)
   - spec/retrieval-provider/spec.md: modifies §10 (its restatement of clause (b) says managed while the
     mapping produces the field, as llm-provider §6 now does)

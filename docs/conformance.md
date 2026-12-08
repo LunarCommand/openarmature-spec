@@ -101,7 +101,7 @@ That section is organized by category:
 | §5.13 `carries` | Raised-error field assertion — pins named fields on a *raised* error by value / presence / substring |
 | §5.14 `chunk_size` | Construction override of a provider's per-call input cap, to exercise batch-chunking deterministically |
 | §5.15 Retrieval-provider | Construction blocks (`*_provider`, `mapping:`), `calls_embed` / `calls_rerank`, `mock_embedding` / `mock_rerank` (+ `raises`), and pre-send-reject invariants |
-| §5.16 Wire requests | `expected_wire_request` (exact) and `expected_wire_request_includes` (named keys), absent keys, headers, request count and URL, shared by the llm-provider and retrieval-provider fixtures |
+| §5.16 Wire requests | `expected_wire_request` (exact), `expected_wire_request_includes` (named keys) and `expected_wire_request_at` (single elements by path), absent keys, headers, request count and URL, shared by the llm-provider and retrieval-provider fixtures |
 | §5.17 Capability gates | `adapter_capabilities` / `requires_capability`, for behavior the spec only recommends, and the capabilities more than one directory uses |
 
 Each directive entry in §5 specifies its YAML location, parameters, the runtime behavior the

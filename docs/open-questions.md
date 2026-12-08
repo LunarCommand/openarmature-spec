@@ -298,6 +298,19 @@ response-side clause.
   checked against each vendor's error responses would make the rule
   testable beyond that.
 
+### 0129: prompt caching across providers
+
+- **Whether OpenAI shows several assistant text parts as it shows their
+  joined text.** [still-relevant]: llm-provider §8.1.1 sends an `assistant`
+  message on which a cache breakpoint lands as one text part per text block,
+  and an unmarked one as their joined string. No OpenAI page says whether
+  the model sees the two the same. If it does not, marking would change what
+  the model reads, against §3's rule that a marker affects cost only. Two
+  ways out, to be chosen only if a difference is shown: send every
+  `assistant` message with a block list as parts, marked or not, at the cost
+  of changing unmarked wire bytes and fixtures 043, 053 and 107; or revisit
+  how a marked `assistant` message goes out.
+
 ## retrieval-provider
 
 ### 0059 — embedding provider
