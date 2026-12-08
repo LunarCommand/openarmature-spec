@@ -1,0 +1,208 @@
+# OpenAI managed prompt_cache_options: llm-provider §6 *Managed-field
+# collision*, clause (b), and §8.1.1 *Prompt caching* (proposal 0129).
+#
+# prompt_cache_options is the wire realization of the declared prompt_cache,
+# so it is a conditionally managed, non-additive field. It is managed while
+# the mapping produces it: an extras prompt_cache_options equal to the
+# produced object is a redundant no-op, and a conflicting one is rejected
+# before sending with provider_invalid_request. While the mapping produces
+# no prompt_cache_options, because prompt_cache is absent or its value
+# produces no key, the field is not managed and an extras prompt_cache_options
+# rides untouched. {automatic: true} alone and {ttl: long} alone are set but
+# produce no key (fixture 112). prompt_cache_key is not managed and rides
+# untouched.
+#
+# No `mapping` key: the §8.1 OpenAI-compatible mapping. config.extras is the
+# §6 extras container, whose keys land at the request-body root (fixture
+# 032). The pre-send-reject convention and the wire assertions are defined in
+# fixture 001's harness note.
+
+cases:
+  - name: extras_equal_to_produced_is_no_op
+    description: |
+      complete(config: {prompt_cache: {automatic: false}, extras:
+      {prompt_cache_options: {mode: explicit}}}). The mapping produces
+      prompt_cache_options: {mode: explicit}, and the extras value is equal,
+      so it is a redundant no-op. The request carries the object once.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {automatic: false}
+        extras:
+          prompt_cache_options: {mode: explicit}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      prompt_cache_options: {mode: explicit}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-117-a
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: extras_conflicting_with_produced_rejected_pre_send
+    description: |
+      complete(config: {prompt_cache: {automatic: false}, extras:
+      {prompt_cache_options: {mode: implicit}}}). The mapping produces
+      prompt_cache_options: {mode: explicit}, and the extras value conflicts
+      with it. The call raises provider_invalid_request and sends nothing.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {automatic: false}
+        extras:
+          prompt_cache_options: {mode: implicit}
+    mock_provider:
+      responses: []
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+  - name: no_prompt_cache_extras_rides_untouched
+    description: |
+      complete(config: {extras: {prompt_cache_options: {mode: explicit, ttl:
+      "30m"}}}) with no prompt_cache. The mapping produces no
+      prompt_cache_options, so the extras value is sent verbatim.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        extras:
+          prompt_cache_options: {mode: explicit, ttl: "30m"}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      prompt_cache_options: {mode: explicit, ttl: "30m"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-117-c
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: automatic_true_extras_rides_untouched
+    description: |
+      complete(config: {prompt_cache: {automatic: true}, extras:
+      {prompt_cache_options: {mode: explicit, ttl: "30m"}}}). prompt_cache is
+      set, but automatic: true produces no prompt_cache_options, so the field
+      is not managed and the extras value is sent verbatim.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {automatic: true}
+        extras:
+          prompt_cache_options: {mode: explicit, ttl: "30m"}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      prompt_cache_options: {mode: explicit, ttl: "30m"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-117-d
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: ttl_long_extras_rides_untouched
+    description: |
+      complete(config: {prompt_cache: {ttl: long}, extras:
+      {prompt_cache_options: {mode: explicit, ttl: "30m"}}}). prompt_cache is
+      set, but ttl: long produces no prompt_cache_options, so the field is not
+      managed and the extras value is sent verbatim.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {ttl: long}
+        extras:
+          prompt_cache_options: {mode: explicit, ttl: "30m"}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      prompt_cache_options: {mode: explicit, ttl: "30m"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-117-e
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: extras_prompt_cache_key_rides_untouched
+    description: |
+      complete(config: {prompt_cache: {automatic: false}, extras:
+      {prompt_cache_key: "tenant-42"}}). prompt_cache_key is not managed, so
+      it is sent verbatim beside the produced prompt_cache_options.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {automatic: false}
+        extras:
+          prompt_cache_key: "tenant-42"
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      prompt_cache_options: {mode: explicit}
+      prompt_cache_key: "tenant-42"
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-117-f
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop

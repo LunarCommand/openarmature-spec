@@ -63,6 +63,9 @@ error BEFORE any work begins — no spans emitted, no observability backend arti
     namespace, deliberately **not** one of the nine keys §8.4.5 to §8.4.7 write in that form, so
     the case gates a namespace reservation rather than nine more exact matches (proposal 0119).
     Rejected at `invoke()` entry.
+17. `rejects_reserved_oa_name_cache_breakpoints`: caller key `cache_breakpoints` (an OA
+    generation-metadata name, §8.4.3, carrying the call's cache breakpoint locators; added by proposal
+    0129). Rejected at `invoke()` entry.
 
 **Harness extensions:**
 
@@ -82,7 +85,7 @@ error BEFORE any work begins — no spans emitted, no observability backend arti
 
 **What passes:**
 
-- All `invoke()`-boundary cases (1–8, 10–16): `invoke()` raises an API-boundary error immediately on
+- All `invoke()`-boundary cases (1–8, 10–17): `invoke()` raises an API-boundary error immediately on
   entry. No spans, no Langfuse observations, no provider calls. The error propagates up to
   the harness.
 - Helper case (9): `set_invocation_metadata` raises at the call site with the same per-language

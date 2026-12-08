@@ -1,0 +1,218 @@
+# The Anthropic breakpoint limit: llm-provider §8.2.1 *Cache breakpoints* and
+# §3 *Cache breakpoints* (proposal 0129).
+#
+# Anthropic accepts at most four breakpoints per request, and automatic
+# caching takes one of them. The mapping counts the `cache_control` entries
+# it would send, plus one for the top-level field, and rejects a count above
+# four before sending with provider_invalid_request. It counts entries, not
+# markers: markers merged onto one element count once, and a marker that
+# lands nowhere counts zero.
+#
+# calls[0] carries four markers with no automatic caching and is sent.
+# calls[1] carries five markers that make four entries, since a marked
+# message's last block is marked too, and is sent with one `cache_control`
+# on that block. Both bodies are exact (conformance-adapter §8.4).
+#
+# calls[2] carries four other markers, a marked assistant message holding
+# only a thinking block, and a marked signed empty text block in an
+# assistant message. The thinking block cannot carry `cache_control` and the
+# signed empty block is dropped (§3.1.7), so neither marker sends anything or
+# counts. calls[3] is the same request without those two markers. Both are
+# sent, and `expected_wire_bytes_identical` compares their bytes.
+#
+# calls[4] is calls[0] with prompt_cache {automatic: true}: five entries, so
+# it raises provider_invalid_request and sends no request.
+#
+# The root mock responses serve the document's requests in order (fixture
+# 001's harness note), and a call rejected before sending consumes none.
+# calls[0] to calls[3] take all four, so a request calls[4] sends finds no
+# response, as under the pre-send-reject convention.
+
+mapping: anthropic
+
+mock_provider:
+  responses:
+    - status: 200
+      body: {type: message, id: msg_110a, model: claude-test, role: assistant, content: [{type: text, text: "Refunds take 14 days."}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 40, output_tokens: 6}}
+    - status: 200
+      body: {type: message, id: msg_110b, model: claude-test, role: assistant, content: [{type: text, text: "Refunds take 14 days."}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 40, output_tokens: 6}}
+    - status: 200
+      body: {type: message, id: msg_110c, model: claude-test, role: assistant, content: [{type: text, text: "Refunds take 14 days."}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 40, output_tokens: 6}}
+    - status: 200
+      body: {type: message, id: msg_110d, model: claude-test, role: assistant, content: [{type: text, text: "Refunds take 14 days."}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 40, output_tokens: 6}}
+
+calls:
+  # calls[0]: four markers, no automatic caching. Four entries, sent.
+  - operation: complete
+    messages:
+      - {role: system, content: "You answer policy questions.", cache_breakpoint: {}}
+      - {role: user, content: "Here is the policy text.", cache_breakpoint: {}}
+      - {role: assistant, content: "Ready."}
+      - {role: user, content: "What does section 4 say?", cache_breakpoint: {}}
+    tools:
+      - name: lookup_policy
+        description: "Look up a policy section."
+        parameters:
+          type: object
+          properties:
+            section: {type: string}
+          required: [section]
+        cache_breakpoint: {}
+    config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      system:
+        - {type: text, text: "You answer policy questions.", cache_control: {type: ephemeral}}
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Here is the policy text.", cache_control: {type: ephemeral}}
+        - {role: assistant, content: "Ready."}
+        - role: user
+          content:
+            - {type: text, text: "What does section 4 say?", cache_control: {type: ephemeral}}
+      tools:
+        - name: lookup_policy
+          description: "Look up a policy section."
+          input_schema:
+            type: object
+            properties:
+              section: {type: string}
+            required: [section]
+          cache_control: {type: ephemeral}
+    expected:
+      response: {finish_reason: stop}
+
+  # calls[1]: five markers, four entries. The last user message and its
+  # last block are both marked, and merge into one cache_control.
+  - operation: complete
+    messages:
+      - {role: system, content: "You answer policy questions.", cache_breakpoint: {}}
+      - {role: user, content: "Here is the policy text.", cache_breakpoint: {}}
+      - {role: assistant, content: "Ready."}
+      - role: user
+        content:
+          - {type: text, text: "Section 4 is about refunds."}
+          - {type: text, text: "What does it say?", cache_breakpoint: {}}
+        cache_breakpoint: {}
+    tools:
+      - name: lookup_policy
+        description: "Look up a policy section."
+        parameters:
+          type: object
+          properties:
+            section: {type: string}
+          required: [section]
+        cache_breakpoint: {}
+    config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      system:
+        - {type: text, text: "You answer policy questions.", cache_control: {type: ephemeral}}
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Here is the policy text.", cache_control: {type: ephemeral}}
+        - {role: assistant, content: "Ready."}
+        - role: user
+          content:
+            - {type: text, text: "Section 4 is about refunds."}
+            - {type: text, text: "What does it say?", cache_control: {type: ephemeral}}
+      tools:
+        - name: lookup_policy
+          description: "Look up a policy section."
+          input_schema:
+            type: object
+            properties:
+              section: {type: string}
+            required: [section]
+          cache_control: {type: ephemeral}
+    expected:
+      response: {finish_reason: stop}
+
+  # calls[2]: four markers that land, plus two that land nowhere: a marked
+  # thinking-only assistant message and a marked signed empty text block.
+  - operation: complete
+    messages:
+      - {role: system, content: "You answer policy questions.", cache_breakpoint: {}}
+      - {role: user, content: "Here is the policy text.", cache_breakpoint: {}}
+      - role: assistant
+        content:
+          - {type: thinking, text: "Reading the policy.", signature: "sig-110-think"}
+        cache_breakpoint: {}
+      - {role: user, content: "Summarize section 2."}
+      - role: assistant
+        content:
+          - {type: text, text: "Section 2 covers returns."}
+          - {type: text, text: "", signature: "sig-g-empty", cache_breakpoint: {}}
+      - {role: user, content: "What does section 4 say?", cache_breakpoint: {}}
+    tools:
+      - name: lookup_policy
+        description: "Look up a policy section."
+        parameters:
+          type: object
+          properties:
+            section: {type: string}
+          required: [section]
+        cache_breakpoint: {}
+    config: {max_tokens: 64}
+    expected_wire_request_count: 1
+    expected:
+      response: {finish_reason: stop}
+
+  # calls[3]: calls[2] without the two markers that land nowhere.
+  - operation: complete
+    messages:
+      - {role: system, content: "You answer policy questions.", cache_breakpoint: {}}
+      - {role: user, content: "Here is the policy text.", cache_breakpoint: {}}
+      - role: assistant
+        content:
+          - {type: thinking, text: "Reading the policy.", signature: "sig-110-think"}
+      - {role: user, content: "Summarize section 2."}
+      - role: assistant
+        content:
+          - {type: text, text: "Section 2 covers returns."}
+          - {type: text, text: "", signature: "sig-g-empty"}
+      - {role: user, content: "What does section 4 say?", cache_breakpoint: {}}
+    tools:
+      - name: lookup_policy
+        description: "Look up a policy section."
+        parameters:
+          type: object
+          properties:
+            section: {type: string}
+          required: [section]
+        cache_breakpoint: {}
+    config: {max_tokens: 64}
+    expected_wire_request_count: 1
+    expected:
+      response: {finish_reason: stop}
+
+  # calls[4]: calls[0] with automatic caching. Five entries, rejected.
+  - operation: complete
+    messages:
+      - {role: system, content: "You answer policy questions.", cache_breakpoint: {}}
+      - {role: user, content: "Here is the policy text.", cache_breakpoint: {}}
+      - {role: assistant, content: "Ready."}
+      - {role: user, content: "What does section 4 say?", cache_breakpoint: {}}
+    tools:
+      - name: lookup_policy
+        description: "Look up a policy section."
+        parameters:
+          type: object
+          properties:
+            section: {type: string}
+          required: [section]
+        cache_breakpoint: {}
+    config:
+      max_tokens: 64
+      prompt_cache: {automatic: true}
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+expected_wire_bytes_identical:
+  calls: [2, 3]

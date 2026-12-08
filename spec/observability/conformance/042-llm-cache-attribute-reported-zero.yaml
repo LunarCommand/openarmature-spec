@@ -14,8 +14,8 @@ cases:
       eligible for cache reporting but produced no hits. Per §6,
       Response.usage.cached_tokens is 0 (not null); per §5.5.3.1 the
       LLM provider span carries
-      openarmature.llm.cache_read.input_tokens = 0. The OpenAI-compatible
-      provider does not source the cache-creation field per §8.1.2.
+      openarmature.llm.cache_read.input_tokens = 0. The mock reports no
+      cache_write_tokens, so the cache-creation field is absent.
     state:
       fields:
         answer:

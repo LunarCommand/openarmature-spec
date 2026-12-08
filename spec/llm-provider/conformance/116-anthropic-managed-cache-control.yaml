@@ -1,0 +1,139 @@
+# The Anthropic top-level `cache_control` is managed while produced:
+# llm-provider §8.2.1 *Prompt caching* and §6 *Managed-field collision*,
+# clause (b) (proposal 0129).
+#
+# `prompt_cache.automatic: true` realizes as the top-level `cache_control`.
+# The field is conditionally managed and non-additive. While the mapping
+# produces it, an extras `cache_control` equal to the produced object is a
+# redundant no-op, and a conflicting one is rejected before sending with
+# provider_invalid_request. While the mapping produces none, because
+# `prompt_cache` is absent, `automatic` is false, or a `ttl` is set without
+# `automatic: true`, the field is not managed and an extras `cache_control`
+# rides to the request-body root untouched.
+#
+# Every sent body is exact (conformance-adapter §8.4), so a `cache_control`
+# that is sent twice, altered or dropped fails. The pre-send-reject
+# convention is defined in fixture 001's header, and `config.extras` in
+# fixture 032's.
+
+mapping: anthropic
+
+cases:
+  - name: extras_cache_control_matching_produced_is_no_op
+    description: |
+      prompt_cache {automatic: true, ttl: "short"} produces cache_control
+      {type: "ephemeral", ttl: "5m"}. The extras cache_control equals it,
+      so it is a no-op, and the wire carries the field once.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {automatic: true, ttl: "short"}
+        extras:
+          cache_control: {ttl: "5m", type: ephemeral}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages: [{role: user, content: "hi"}]
+      cache_control: {type: ephemeral, ttl: "5m"}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_116a, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: extras_cache_control_conflicting_with_produced_rejected_pre_send
+    description: |
+      prompt_cache {automatic: true} produces cache_control
+      {type: "ephemeral"}. The extras cache_control {type: "ephemeral",
+      ttl: "1h"} conflicts with it, so the call raises
+      provider_invalid_request before sending.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {automatic: true}
+        extras:
+          cache_control: {type: ephemeral, ttl: "1h"}
+    mock_provider:
+      responses: []
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+  - name: no_prompt_cache_extras_cache_control_sent_verbatim
+    description: |
+      No prompt_cache, so the mapping produces no top-level cache_control.
+      The extras cache_control is sent as written.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        extras:
+          cache_control: {type: ephemeral, ttl: "1h"}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages: [{role: user, content: "hi"}]
+      cache_control: {type: ephemeral, ttl: "1h"}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_116c, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: automatic_false_extras_cache_control_sent_verbatim
+    description: |
+      prompt_cache {automatic: false} produces no top-level cache_control,
+      so the extras cache_control is not managed and is sent as written.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {automatic: false}
+        extras:
+          cache_control: {type: ephemeral}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages: [{role: user, content: "hi"}]
+      cache_control: {type: ephemeral}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_116d, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: ttl_short_alone_extras_cache_control_sent_verbatim
+    description: |
+      prompt_cache {ttl: "short"} alone produces no top-level cache_control,
+      though the call sets prompt_cache. The extras cache_control
+      {type: "ephemeral", ttl: "1h"} is not managed, so it is sent as
+      written, though its ttl differs from the call's class.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {ttl: "short"}
+        extras:
+          cache_control: {type: ephemeral, ttl: "1h"}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages: [{role: user, content: "hi"}]
+      cache_control: {type: ephemeral, ttl: "1h"}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_116e, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}

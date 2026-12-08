@@ -1,0 +1,237 @@
+# The Anthropic `prompt_cache` setting: llm-provider §8.2.1 *Prompt caching*,
+# §6 *Prompt caching* and §3 *Cache breakpoints* (proposal 0129).
+#
+# `prompt_cache.automatic: true` sends the top-level `cache_control:
+# {type: "ephemeral", ttl?}`. Its `ttl` is "5m" for `short` and "1h" for
+# `long`, and is absent when `prompt_cache.ttl` is. `automatic: false`, and a
+# `ttl` with no `automatic: true`, send no top-level `cache_control`.
+#
+# A `ttl` that is present, not null, and not "short" or "long" is rejected
+# before sending with provider_invalid_request, on `prompt_cache` or on a
+# marker, and so is an `automatic` that is present, not null, and not a
+# boolean. A null counts as absent: a null `prompt_cache.ttl` sends no `ttl`,
+# and a marker whose `ttl` is null takes the call's class.
+#
+# Every request body is exact (conformance-adapter §8.4), so a stray
+# `cache_control` anywhere fails. The pre-send-reject convention and
+# `mapping: anthropic` are defined in fixture 001's harness note.
+
+mapping: anthropic
+
+cases:
+  - name: automatic_true_sends_top_level_cache_control
+    description: |
+      prompt_cache {automatic: true} sends the top-level cache_control
+      {type: "ephemeral"}, with no ttl.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {automatic: true}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages: [{role: user, content: "hi"}]
+      cache_control: {type: ephemeral}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_108a, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: automatic_true_ttl_short_sends_5m
+    description: |
+      prompt_cache {automatic: true, ttl: "short"} sends the top-level
+      cache_control {type: "ephemeral", ttl: "5m"}.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {automatic: true, ttl: "short"}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages: [{role: user, content: "hi"}]
+      cache_control: {type: ephemeral, ttl: "5m"}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_108b, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: automatic_true_ttl_long_sends_1h
+    description: |
+      prompt_cache {automatic: true, ttl: "long"} sends the top-level
+      cache_control {type: "ephemeral", ttl: "1h"}.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {automatic: true, ttl: "long"}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages: [{role: user, content: "hi"}]
+      cache_control: {type: ephemeral, ttl: "1h"}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_108c, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: automatic_false_sends_no_top_level_cache_control
+    description: |
+      prompt_cache {automatic: false}. Anthropic does not cache
+      automatically by default, so the request carries no top-level
+      cache_control.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {automatic: false}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages: [{role: user, content: "hi"}]
+    expected_wire_request_absent_keys: [cache_control]
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_108d, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: ttl_alone_sends_no_top_level_cache_control
+    description: |
+      prompt_cache {ttl: "long"} with no automatic. The ttl only sets the
+      default class for markers, and the request has none, so it carries no
+      top-level cache_control and no cache_control anywhere else.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {ttl: "long"}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages: [{role: user, content: "hi"}]
+    expected_wire_request_absent_keys: [cache_control]
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_108e, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: prompt_cache_ttl_medium_rejected_pre_send
+    description: |
+      prompt_cache {ttl: "medium"}. The ttl is neither "short" nor "long",
+      so the call raises provider_invalid_request before sending.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {ttl: "medium"}
+    mock_provider:
+      responses: []
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+  - name: marker_ttl_medium_on_text_block_rejected_pre_send
+    description: |
+      A text block marked {ttl: "medium"}. The marker's ttl is neither
+      "short" nor "long", so the call raises provider_invalid_request before
+      sending.
+    call:
+      operation: complete
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "hi", cache_breakpoint: {ttl: "medium"}}
+      config: {max_tokens: 64}
+    mock_provider:
+      responses: []
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+  - name: prompt_cache_automatic_string_rejected_pre_send
+    description: |
+      prompt_cache {automatic: "true"}, a string rather than a boolean, so
+      the call raises provider_invalid_request before sending.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {automatic: "true"}
+    mock_provider:
+      responses: []
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+  - name: null_prompt_cache_ttl_counts_as_absent
+    description: |
+      prompt_cache {automatic: true, ttl: null}. The null ttl is as if
+      unset, so the call is sent and the top-level cache_control is exactly
+      {type: "ephemeral"}, with no ttl.
+    call:
+      operation: complete
+      messages: [{role: user, content: "hi"}]
+      config:
+        max_tokens: 64
+        prompt_cache: {automatic: true, ttl: null}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages: [{role: user, content: "hi"}]
+      cache_control: {type: ephemeral}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_108f, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: null_marker_ttl_takes_call_ttl
+    description: |
+      prompt_cache {ttl: "long"} and a text block marked {ttl: null}. The
+      null ttl is as if unset, so the marker takes the call's long class and
+      its cache_control carries ttl "1h". No top-level cache_control is
+      sent, since automatic is not true.
+    call:
+      operation: complete
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "hi", cache_breakpoint: {ttl: null}}
+      config:
+        max_tokens: 64
+        prompt_cache: {ttl: "long"}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "hi", cache_control: {type: ephemeral, ttl: "1h"}}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_108g, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}

@@ -3,9 +3,9 @@
 #
 # §6 clause (b) (proposal 0108): a wire field is managed not only when the
 # mapping sets it for its own correctness (0105) but also when it is the wire
-# realization of a declared RuntimeConfig field, while the caller sets it. The
-# scalar sampling fields (temperature / top_p / max_tokens / seed /
-# frequency_penalty / presence_penalty) are managed NON-ADDITIVE while set: a
+# realization of a declared RuntimeConfig field, while the mapping produces it.
+# The scalar sampling fields (temperature / top_p / max_tokens / seed /
+# frequency_penalty / presence_penalty) are managed NON-ADDITIVE while produced: a
 # matching extras value of the same wire name is a redundant no-op; a
 # CONFLICTING one is rejected pre-send provider_invalid_request. This closes the
 # silent double-set where an extras temperature would override the declared one.

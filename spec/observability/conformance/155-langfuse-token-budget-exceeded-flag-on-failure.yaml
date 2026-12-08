@@ -93,7 +93,7 @@ cases:
                 level: ERROR
                 statusMessage: "structured_output_invalid"
                 output: '{"name":"Alice","age":'
-                usage:
+                usageDetails:
                   input: 20
                   output: 16
                   total: 36

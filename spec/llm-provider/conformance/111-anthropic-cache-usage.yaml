@@ -1,0 +1,361 @@
+# Anthropic cache usage: llm-provider §8.2.2 `usage`, §8.2.6, §6 `usage` and
+# §7 *Malformed usage counter* (proposal 0129).
+#
+# Anthropic's `input_tokens` counts only the tokens after the last cache
+# breakpoint. §8.2.2 maps `prompt_tokens` to `input_tokens` +
+# `cache_read_input_tokens` + `cache_creation_input_tokens`, so it counts
+# every input token, and `total_tokens` is `prompt_tokens` +
+# `completion_tokens`. `cached_tokens` comes from `cache_read_input_tokens`
+# and `cache_creation_tokens` from `cache_creation_input_tokens`.
+# `cache_creation_long_ttl_tokens` comes from
+# `cache_creation.ephemeral_1h_input_tokens`, and is absent when the
+# `cache_creation` object is absent or null.
+#
+# A cache counter the response does not carry, or carries as null, adds
+# nothing to `prompt_tokens` and leaves its §6 field absent. A malformed one
+# makes `prompt_tokens`, and so `total_tokens`, not reported (§7); the other
+# counters stand.
+#
+# Every case asserts the whole usage record: each of the six §6 fields by
+# value, or by absence through `usage_absent_keys`. A written null asserts a
+# counter that is not reported (conformance-adapter §8.4).
+#
+# On a stream the counts and the `cache_creation` object come from
+# `message_start`, and a null counter in `message_delta` replaces nothing,
+# in `raw` as well (§8.2.6). `stream_body`'s Anthropic form and
+# `raw_check.equals` are defined in fixture 001's harness note.
+
+mapping: anthropic
+
+cases:
+  - name: cache_counters_add_into_prompt_tokens
+    description: |
+      input_tokens 20, cache_read_input_tokens 1000 and
+      cache_creation_input_tokens 500, with the writes split 200 short and
+      300 long. prompt_tokens is 1520, cached_tokens 1000,
+      cache_creation_tokens 500 and cache_creation_long_ttl_tokens 300.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Summarize the policy."}]
+      config: {max_tokens: 64}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            type: message
+            id: msg_111a
+            model: claude-test
+            role: assistant
+            content: [{type: text, text: "Done."}]
+            stop_reason: end_turn
+            stop_sequence: null
+            usage:
+              input_tokens: 20
+              cache_creation_input_tokens: 500
+              cache_read_input_tokens: 1000
+              cache_creation: {ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}
+              output_tokens: 5
+    expected:
+      response:
+        finish_reason: stop
+        usage:
+          prompt_tokens: 1520
+          completion_tokens: 5
+          total_tokens: 1525
+          cached_tokens: 1000
+          cache_creation_tokens: 500
+          cache_creation_long_ttl_tokens: 300
+
+  - name: no_cache_counters_prompt_tokens_is_input_tokens
+    description: |
+      A response with no cache counters, as from a server or proxy that
+      leaves them out. prompt_tokens equals input_tokens, and the three
+      cache fields are absent.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Summarize the policy."}]
+      config: {max_tokens: 64}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            type: message
+            id: msg_111b
+            model: claude-test
+            role: assistant
+            content: [{type: text, text: "Done."}]
+            stop_reason: end_turn
+            stop_sequence: null
+            usage: {input_tokens: 20, output_tokens: 5}
+    expected:
+      response:
+        finish_reason: stop
+        usage:
+          prompt_tokens: 20
+          completion_tokens: 5
+          total_tokens: 25
+        usage_absent_keys: [cached_tokens, cache_creation_tokens, cache_creation_long_ttl_tokens]
+
+  - name: null_cache_read_counter_not_carried
+    description: |
+      cache_read_input_tokens is null, which counts as not carried.
+      prompt_tokens is input_tokens plus the write count, 520, and
+      total_tokens follows from it. cached_tokens is absent and
+      cache_creation_tokens stands. The cache_creation object reports no
+      long writes, so cache_creation_long_ttl_tokens is a reported 0.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Summarize the policy."}]
+      config: {max_tokens: 64}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            type: message
+            id: msg_111c
+            model: claude-test
+            role: assistant
+            content: [{type: text, text: "Done."}]
+            stop_reason: end_turn
+            stop_sequence: null
+            usage:
+              input_tokens: 20
+              cache_creation_input_tokens: 500
+              cache_read_input_tokens: null
+              cache_creation: {ephemeral_5m_input_tokens: 500, ephemeral_1h_input_tokens: 0}
+              output_tokens: 5
+    expected:
+      response:
+        finish_reason: stop
+        usage:
+          prompt_tokens: 520
+          completion_tokens: 5
+          total_tokens: 525
+          cache_creation_tokens: 500
+          cache_creation_long_ttl_tokens: 0
+        usage_absent_keys: [cached_tokens]
+
+  - name: malformed_cache_counter_prompt_tokens_not_reported
+    description: |
+      cache_read_input_tokens is the string "1000", which is malformed.
+      prompt_tokens and total_tokens are not reported, and the mapping does
+      not fall back to input_tokens alone. cached_tokens is absent.
+      completion_tokens, cache_creation_tokens and
+      cache_creation_long_ttl_tokens stand. Nothing is raised.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Summarize the policy."}]
+      config: {max_tokens: 64}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            type: message
+            id: msg_111d
+            model: claude-test
+            role: assistant
+            content: [{type: text, text: "Done."}]
+            stop_reason: end_turn
+            stop_sequence: null
+            usage:
+              input_tokens: 20
+              cache_creation_input_tokens: 500
+              cache_read_input_tokens: "1000"
+              cache_creation: {ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}
+              output_tokens: 5
+    expected:
+      response:
+        finish_reason: stop
+        usage:
+          prompt_tokens: null
+          completion_tokens: 5
+          total_tokens: null
+          cache_creation_tokens: 500
+          cache_creation_long_ttl_tokens: 300
+        usage_absent_keys: [cached_tokens]
+
+  - name: no_cache_creation_object_long_ttl_absent
+    description: |
+      Both cache counters, and no cache_creation object.
+      cache_creation_long_ttl_tokens is absent; the other fields are as in
+      the first case.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Summarize the policy."}]
+      config: {max_tokens: 64}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            type: message
+            id: msg_111e
+            model: claude-test
+            role: assistant
+            content: [{type: text, text: "Done."}]
+            stop_reason: end_turn
+            stop_sequence: null
+            usage:
+              input_tokens: 20
+              cache_creation_input_tokens: 500
+              cache_read_input_tokens: 1000
+              output_tokens: 5
+    expected:
+      response:
+        finish_reason: stop
+        usage:
+          prompt_tokens: 1520
+          completion_tokens: 5
+          total_tokens: 1525
+          cached_tokens: 1000
+          cache_creation_tokens: 500
+        usage_absent_keys: [cache_creation_long_ttl_tokens]
+
+  - name: null_cache_creation_object_long_ttl_absent
+    description: |
+      Both cache counters, and cache_creation null.
+      cache_creation_long_ttl_tokens is absent.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Summarize the policy."}]
+      config: {max_tokens: 64}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            type: message
+            id: msg_111f
+            model: claude-test
+            role: assistant
+            content: [{type: text, text: "Done."}]
+            stop_reason: end_turn
+            stop_sequence: null
+            usage:
+              input_tokens: 20
+              cache_creation_input_tokens: 500
+              cache_read_input_tokens: 1000
+              cache_creation: null
+              output_tokens: 5
+    expected:
+      response:
+        finish_reason: stop
+        usage:
+          prompt_tokens: 1520
+          completion_tokens: 5
+          total_tokens: 1525
+          cached_tokens: 1000
+          cache_creation_tokens: 500
+        usage_absent_keys: [cache_creation_long_ttl_tokens]
+
+  - name: streamed_usage_from_message_start
+    description: |
+      A streamed call. message_start carries the input count, both cache
+      counters and the cache_creation object; message_delta carries
+      output_tokens only. The usage record equals the first case's.
+    call:
+      operation: complete
+      stream: true
+      messages: [{role: user, content: "Summarize the policy."}]
+      config: {max_tokens: 64}
+    mock_provider:
+      responses:
+        - status: 200
+          stream_body:
+            - event: message_start
+              data:
+                type: message_start
+                message:
+                  id: msg_111g
+                  type: message
+                  role: assistant
+                  model: claude-test
+                  content: []
+                  stop_reason: null
+                  stop_sequence: null
+                  usage:
+                    input_tokens: 20
+                    cache_creation_input_tokens: 500
+                    cache_read_input_tokens: 1000
+                    cache_creation: {ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}
+                    output_tokens: 1
+            - event: content_block_start
+              data: {type: content_block_start, index: 0, content_block: {type: text, text: ""}}
+            - event: content_block_delta
+              data: {type: content_block_delta, index: 0, delta: {type: text_delta, text: "Done."}}
+            - event: content_block_stop
+              data: {type: content_block_stop, index: 0}
+            - event: message_delta
+              data: {type: message_delta, delta: {stop_reason: end_turn, stop_sequence: null}, usage: {output_tokens: 5}}
+            - event: message_stop
+              data: {type: message_stop}
+    expected:
+      response:
+        finish_reason: stop
+        usage:
+          prompt_tokens: 1520
+          completion_tokens: 5
+          total_tokens: 1525
+          cached_tokens: 1000
+          cache_creation_tokens: 500
+          cache_creation_long_ttl_tokens: 300
+
+  - name: streamed_null_delta_counters_replace_nothing
+    description: |
+      The same stream, with message_delta carrying input_tokens null and
+      cache_read_input_tokens null beside output_tokens. A null counter is
+      not carried, so it replaces nothing. The usage record equals the
+      previous case's, and the merged raw usage keeps message_start's
+      counts.
+    call:
+      operation: complete
+      stream: true
+      messages: [{role: user, content: "Summarize the policy."}]
+      config: {max_tokens: 64}
+    mock_provider:
+      responses:
+        - status: 200
+          stream_body:
+            - event: message_start
+              data:
+                type: message_start
+                message:
+                  id: msg_111h
+                  type: message
+                  role: assistant
+                  model: claude-test
+                  content: []
+                  stop_reason: null
+                  stop_sequence: null
+                  usage:
+                    input_tokens: 20
+                    cache_creation_input_tokens: 500
+                    cache_read_input_tokens: 1000
+                    cache_creation: {ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}
+                    output_tokens: 1
+            - event: content_block_start
+              data: {type: content_block_start, index: 0, content_block: {type: text, text: ""}}
+            - event: content_block_delta
+              data: {type: content_block_delta, index: 0, delta: {type: text_delta, text: "Done."}}
+            - event: content_block_stop
+              data: {type: content_block_stop, index: 0}
+            - event: message_delta
+              data: {type: message_delta, delta: {stop_reason: end_turn, stop_sequence: null}, usage: {input_tokens: null, cache_read_input_tokens: null, output_tokens: 5}}
+            - event: message_stop
+              data: {type: message_stop}
+    expected:
+      response:
+        finish_reason: stop
+        usage:
+          prompt_tokens: 1520
+          completion_tokens: 5
+          total_tokens: 1525
+          cached_tokens: 1000
+          cache_creation_tokens: 500
+          cache_creation_long_ttl_tokens: 300
+        raw_check:
+          equals:
+            usage:
+              input_tokens: 20
+              cache_creation_input_tokens: 500
+              cache_read_input_tokens: 1000
+              cache_creation: {ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}
+              output_tokens: 5

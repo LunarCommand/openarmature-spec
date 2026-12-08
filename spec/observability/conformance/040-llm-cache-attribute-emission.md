@@ -4,8 +4,8 @@ Verifies §5.5.3.1 *OA-namespaced cache attributes (stable-only mirror)* — whe
 provider's response carries the OpenAI-compatible cache field
 `usage.prompt_tokens_details.cached_tokens = N` (N > 0), the OTel observer emits
 `openarmature.llm.cache_read.input_tokens = N` on the LLM provider span. The
-`openarmature.llm.cache_creation.input_tokens` attribute is absent (OpenAI-compatible providers
-do not populate the §6 `Response.usage.cache_creation_tokens` field per §8.1.2).
+`openarmature.llm.cache_creation.input_tokens` attribute is absent (the mock reports no
+`cache_write_tokens`, so the §6 `Response.usage.cache_creation_tokens` field is absent).
 
 **Spec sections exercised:**
 
@@ -20,8 +20,8 @@ do not populate the §6 `Response.usage.cache_creation_tokens` field per §8.1.2
 - The §6 `Response.usage.cached_tokens` equals `N` (sourced from the OpenAI-compatible
   `prompt_tokens_details.cached_tokens` per §8.1.2).
 - The LLM provider span emits `openarmature.llm.cache_read.input_tokens = N`.
-- The LLM provider span does NOT emit `openarmature.llm.cache_creation.input_tokens` (OpenAI
-  leaves the §6 cache-creation field absent per §8.1.2).
+- The LLM provider span does NOT emit `openarmature.llm.cache_creation.input_tokens` (the mock
+  reports no `cache_write_tokens`, so the §6 cache-creation field is absent).
 
 **What fails:**
 
@@ -31,5 +31,5 @@ do not populate the §6 `Response.usage.cache_creation_tokens` field per §8.1.2
 - The implementation emits the upstream Development-status `gen_ai.usage.cache_read.input_tokens`
   attribute name instead of the OA-namespaced one (the stable-only policy requires
   OA-namespace until upstream stabilizes).
-- The implementation emits `openarmature.llm.cache_creation.input_tokens` despite the OpenAI
-  provider not sourcing that field.
+- The implementation emits `openarmature.llm.cache_creation.input_tokens` though the mock reports
+  no `cache_write_tokens`.

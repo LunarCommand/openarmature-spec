@@ -1,0 +1,201 @@
+# OpenAI prompt-augmentation fallback with a marked system message:
+# llm-provider §8.1.5.1 *Marked system messages* and §8.1.1 *Cache
+# breakpoints* (proposal 0129).
+#
+# §8.1.5.1 lets the fallback append its schema directive as a system message
+# or extend the existing system message, with one exception on this mapping.
+# When the caller marked a system message with a cache breakpoint, the
+# directive MUST go in a system message of its own, directly after the last
+# system message the caller marked. So it never extends a marked system
+# message or comes before one, and the caller's messages keep their order and
+# go out as they would without the fallback. A marked string-content system
+# message goes out as a one-part array carrying its breakpoint (§8.1.1).
+#
+# Four cases, in two pairs on the same inputs, as fixture 027 has. In each,
+# the mock's capability metadata says the server lacks response_format, and
+# the call passes a response_schema. The gated case of each pair runs for
+# adapters declaring llm_prompt_augmentation_fallback (conformance-adapter
+# §5.17). It asserts that no response_format was sent, so the native path did
+# not run, and asserts single messages with expected_wire_request_at
+# (conformance-adapter §5.16). The ungated case asserts only the messages
+# that come before the directive's place, which hold on either path. No case
+# asserts the directive's text, which is the implementation's own.
+#
+# No `mapping` key: the §8.1 OpenAI-compatible mapping. The harness note is
+# fixture 001's header.
+
+cases:
+  - name: marked_system_then_user_directive_follows_marked
+    description: |
+      Adapters declaring llm_prompt_augmentation_fallback. The call passes a
+      marked system message and then a user message. No response_format is
+      sent. messages[0] is the marked system message exactly, a one-part
+      array carrying its breakpoint, messages[1] is a system message, and
+      messages[2] is the user message exactly, so the directive's own
+      system message sits at messages[1], directly after the marked one.
+    requires_capability:
+      llm_prompt_augmentation_fallback: true
+    mock_provider:
+      capabilities:
+        supports_native_response_format: false
+      responses:
+        - status: 200
+          body:
+            id: cc-118-a
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: '{"value":42}'}, finish_reason: stop}]
+            usage: {prompt_tokens: 60, completion_tokens: 4, total_tokens: 64}
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You are terse.", cache_breakpoint: {}}
+        - {role: user, content: "Give me the value."}
+      response_schema:
+        type: object
+        properties:
+          value: {type: integer}
+        required: [value]
+        additionalProperties: false
+    expected_wire_request_absent_keys: [response_format]
+    expected_wire_request_at:
+      messages[0]:
+        role: system
+        content: [{type: text, text: "You are terse.", prompt_cache_breakpoint: {mode: explicit}}]
+      messages[1].role: system
+      messages[2]: {role: user, content: "Give me the value."}
+    expected:
+      response:
+        message: {role: assistant, content: '{"value":42}', tool_calls: null}
+        finish_reason: stop
+        parsed: {value: 42}
+
+  - name: marked_system_then_user_holds_on_either_path
+    description: |
+      Every adapter, on the same inputs. Whether the implementation falls
+      back or sends the native request, messages[0] is the marked system
+      message exactly, a one-part array carrying its breakpoint.
+    mock_provider:
+      capabilities:
+        supports_native_response_format: false
+      responses:
+        - status: 200
+          body:
+            id: cc-118-a
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: '{"value":42}'}, finish_reason: stop}]
+            usage: {prompt_tokens: 60, completion_tokens: 4, total_tokens: 64}
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You are terse.", cache_breakpoint: {}}
+        - {role: user, content: "Give me the value."}
+      response_schema:
+        type: object
+        properties:
+          value: {type: integer}
+        required: [value]
+        additionalProperties: false
+    expected_wire_request_at:
+      messages[0]:
+        role: system
+        content: [{type: text, text: "You are terse.", prompt_cache_breakpoint: {mode: explicit}}]
+    expected:
+      response:
+        message: {role: assistant, content: '{"value":42}', tool_calls: null}
+        finish_reason: stop
+        parsed: {value: 42}
+
+  - name: unmarked_then_marked_system_directive_follows_marked
+    description: |
+      Adapters declaring llm_prompt_augmentation_fallback. The call passes an
+      unmarked system message, a marked system message and a user message.
+      No response_format is sent. messages[0] is the unmarked message exactly
+      as its string, messages[1] the marked one exactly as a one-part array
+      carrying its breakpoint, messages[2] a system message, and messages[3]
+      the user message exactly. So the directive went in a system message of
+      its own, and neither extended the unmarked message nor went before the
+      marked one.
+    requires_capability:
+      llm_prompt_augmentation_fallback: true
+    mock_provider:
+      capabilities:
+        supports_native_response_format: false
+      responses:
+        - status: 200
+          body:
+            id: cc-118-b
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: '{"value":42}'}, finish_reason: stop}]
+            usage: {prompt_tokens: 70, completion_tokens: 4, total_tokens: 74}
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "Answer questions about the inventory."}
+        - {role: system, content: "You are terse.", cache_breakpoint: {}}
+        - {role: user, content: "Give me the value."}
+      response_schema:
+        type: object
+        properties:
+          value: {type: integer}
+        required: [value]
+        additionalProperties: false
+    expected_wire_request_absent_keys: [response_format]
+    expected_wire_request_at:
+      messages[0]: {role: system, content: "Answer questions about the inventory."}
+      messages[1]:
+        role: system
+        content: [{type: text, text: "You are terse.", prompt_cache_breakpoint: {mode: explicit}}]
+      messages[2].role: system
+      messages[3]: {role: user, content: "Give me the value."}
+    expected:
+      response:
+        message: {role: assistant, content: '{"value":42}', tool_calls: null}
+        finish_reason: stop
+        parsed: {value: 42}
+
+  - name: unmarked_then_marked_system_holds_on_either_path
+    description: |
+      Every adapter, on the same inputs. Whether the implementation falls
+      back or sends the native request, messages[0] is the unmarked system
+      message exactly as its string, and messages[1] the marked one exactly
+      as a one-part array carrying its breakpoint.
+    mock_provider:
+      capabilities:
+        supports_native_response_format: false
+      responses:
+        - status: 200
+          body:
+            id: cc-118-b
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: '{"value":42}'}, finish_reason: stop}]
+            usage: {prompt_tokens: 70, completion_tokens: 4, total_tokens: 74}
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "Answer questions about the inventory."}
+        - {role: system, content: "You are terse.", cache_breakpoint: {}}
+        - {role: user, content: "Give me the value."}
+      response_schema:
+        type: object
+        properties:
+          value: {type: integer}
+        required: [value]
+        additionalProperties: false
+    expected_wire_request_at:
+      messages[0]: {role: system, content: "Answer questions about the inventory."}
+      messages[1]:
+        role: system
+        content: [{type: text, text: "You are terse.", prompt_cache_breakpoint: {mode: explicit}}]
+    expected:
+      response:
+        message: {role: assistant, content: '{"value":42}', tool_calls: null}
+        finish_reason: stop
+        parsed: {value: 42}

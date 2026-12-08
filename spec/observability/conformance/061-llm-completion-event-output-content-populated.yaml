@@ -62,7 +62,7 @@ cases:
           messages: [{role: user, content: "search for X"}]
           stores_response_in: msg
           tools:
-            - {type: function, function: {name: search, parameters: {type: object, properties: {q: {type: string}}, required: [q]}}}
+            - {name: search, description: "Search for a term.", parameters: {type: object, properties: {q: {type: string}}, required: [q]}}
     edges:
       - {from: ask_llm, to: END}
     initial_state: {}

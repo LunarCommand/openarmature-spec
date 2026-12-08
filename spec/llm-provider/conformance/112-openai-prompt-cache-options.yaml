@@ -1,0 +1,295 @@
+# OpenAI prompt_cache_options: llm-provider §6 *Prompt caching* and §8.1.1
+# *Prompt caching* (proposal 0129).
+#
+# The declared RuntimeConfig field prompt_cache realizes on the §8.1 wire as
+# the request-body object prompt_cache_options. automatic: false sends
+# mode: "explicit", and ttl: "short" sends ttl: "30m". automatic: true sends
+# nothing, since implicit caching is OpenAI's default, and ttl: "long" sends
+# nothing on the request, since Chat Completions accepts only "30m" there.
+# The mapping sends prompt_cache_options only when the subfields produce at
+# least one key, and then with only those keys. Each case that sends a
+# request asserts its whole body, so the object is exact and its absence is
+# asserted too.
+#
+# A ttl that is present, not null, and not "short" or "long", or an automatic
+# that is present, not null, and not a boolean, is rejected before sending
+# with provider_invalid_request (§6 *Prompt caching*).
+#
+# No `mapping` key: the §8.1 OpenAI-compatible mapping. The pre-send-reject
+# convention and the wire assertions are defined in fixture 001's harness
+# note.
+
+cases:
+  - name: automatic_false_ttl_short_sends_mode_and_ttl
+    description: |
+      prompt_cache: {automatic: false, ttl: short}. The request carries
+      prompt_cache_options: {mode: explicit, ttl: "30m"}.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {automatic: false, ttl: short}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      prompt_cache_options: {mode: explicit, ttl: "30m"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-112-a
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: ttl_short_alone_sends_ttl_only
+    description: |
+      prompt_cache: {ttl: short}. The request carries
+      prompt_cache_options: {ttl: "30m"}, with no mode.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {ttl: short}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      prompt_cache_options: {ttl: "30m"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-112-b
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: automatic_false_ttl_long_sends_mode_only
+    description: |
+      prompt_cache: {automatic: false, ttl: long}. The long class reaches
+      the breakpoints only, so the request carries
+      prompt_cache_options: {mode: explicit}, with no ttl.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {automatic: false, ttl: long}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      prompt_cache_options: {mode: explicit}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-112-c
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: ttl_long_alone_sends_nothing
+    description: |
+      prompt_cache: {ttl: long}. No subfield produces a key, so the request
+      carries no prompt_cache_options.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {ttl: long}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+    expected_wire_request_absent_keys: [prompt_cache_options]
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-112-d
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: automatic_true_alone_sends_nothing
+    description: |
+      prompt_cache: {automatic: true}. Implicit caching is OpenAI's default,
+      so the request is the one a call with no prompt_cache sends, with no
+      prompt_cache_options.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {automatic: true}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+    expected_wire_request_absent_keys: [prompt_cache_options]
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-112-e
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: automatic_true_ttl_long_sends_nothing
+    description: |
+      prompt_cache: {automatic: true, ttl: long}. Neither subfield produces a
+      key, so the request carries no prompt_cache_options.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {automatic: true, ttl: long}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+    expected_wire_request_absent_keys: [prompt_cache_options]
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-112-f
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: automatic_true_ttl_short_sends_ttl_only
+    description: |
+      prompt_cache: {automatic: true, ttl: short}. automatic: true adds no
+      key, so the request carries prompt_cache_options: {ttl: "30m"}, with no
+      mode.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {automatic: true, ttl: short}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      prompt_cache_options: {ttl: "30m"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-112-g
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: no_prompt_cache_sends_nothing
+    description: |
+      No prompt_cache. The request carries no prompt_cache_options.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Summarize the policy."}
+    expected_wire_request_absent_keys: [prompt_cache_options]
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-112-h
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage: {prompt_tokens: 6, completion_tokens: 1, total_tokens: 7}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+
+  - name: ttl_medium_rejected_pre_send
+    description: |
+      prompt_cache: {ttl: medium}. The ttl is not "short" or "long", so the
+      call raises provider_invalid_request and sends nothing.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {ttl: medium}
+    mock_provider:
+      responses: []
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+  - name: automatic_string_rejected_pre_send
+    description: |
+      prompt_cache: {automatic: "true"}, a string. automatic is not a
+      boolean, so the call raises provider_invalid_request and sends nothing.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the policy."}
+      config:
+        prompt_cache: {automatic: "true"}
+    mock_provider:
+      responses: []
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request

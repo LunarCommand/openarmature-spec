@@ -1,5 +1,5 @@
 # Langfuse Generation observation rendering for an LLM call. Verifies
-# §8.4.3 Generation field population (model, modelParameters, usage,
+# §8.4.3 Generation field population (model, modelParameters, usageDetails,
 # input/output, metadata.{system, response_model, finish_reason}) under
 # disable_provider_payload: false. Also covers the truncation case for
 # generation.input / generation.output.
@@ -9,7 +9,7 @@ cases:
     description: |
       Single LLM call with a two-turn conversation. Langfuse observer
       with disable_provider_payload: false. The Generation observation MUST
-      carry input/output/model/modelParameters/usage and the metadata
+      carry input/output/model/modelParameters/usageDetails and the metadata
       fields specified in §8.4.3 (system, response_model, finish_reason).
     state:
       fields:
@@ -55,7 +55,7 @@ cases:
                 modelParameters:
                   temperature: 0.0
                   max_tokens: 32
-                usage:
+                usageDetails:
                   input: 7
                   output: 2
                   total: 9

@@ -443,3 +443,29 @@ cases:
       invoke_rejects_at_api_boundary: true
       no_spans_emitted: true
       no_langfuse_observations_emitted: true
+
+  - name: rejects_reserved_oa_name_cache_breakpoints
+    description: |
+      Caller supplies the bare key `cache_breakpoints`, the OA-emitted
+      generation-metadata key that carries the call's cache breakpoint
+      locators (§8.4.3, §5.5.16). Newly reserved per §3.4 by proposal 0129;
+      the framework MUST reject at the invoke() boundary.
+    state:
+      fields:
+        msg:
+          type: string
+          default: ""
+    entry: noop
+    nodes:
+      noop:
+        update: {msg: "should never run"}
+    edges:
+      - {from: noop, to: END}
+    initial_state: {}
+    caller_metadata:
+      tenantId: "acme-corp"
+      cache_breakpoints: "caller-supplied"
+    expected:
+      invoke_rejects_at_api_boundary: true
+      no_spans_emitted: true
+      no_langfuse_observations_emitted: true

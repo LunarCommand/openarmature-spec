@@ -1,0 +1,133 @@
+# Gemini sends nothing for prompt caching: llm-provider §8.3.1 *Prompt
+# caching*, §3 *Cache breakpoints* and §6 *Prompt caching* (proposal 0129).
+#
+# Gemini caches implicitly and has no request field for it, so the §8.3
+# mapping sends nothing for `prompt_cache` or for a cache_breakpoint marker.
+# calls[0] sets prompt_cache {automatic: true, ttl: "short"}, which §8.1 and
+# §8.2 would each send, and marks the system message, a text block, the Tool
+# and an empty signed text block. calls[1] is the same request with neither.
+# Their request bytes are identical. Gemini keeps the signed block and sends
+# it with its signature (§8.3.1.1), which calls[0] asserts at its path.
+#
+# A malformed setting is still rejected before sending (§3, §6). calls[2] to
+# calls[4] each carry one: prompt_cache.ttl "medium", prompt_cache.automatic
+# as the string "true", and a marker {ttl: "medium"} on a message. Each
+# raises provider_invalid_request and sends no request.
+#
+# The root mock responses serve the document's requests in order (fixture
+# 001's harness note), and a call rejected before sending consumes none.
+# calls[0] and calls[1] take both, so a request any later call sends finds
+# no response, as under the pre-send-reject convention.
+#
+# Wire `model` is the URL's {model} path segment (conformance-adapter §5.16).
+
+mapping: gemini
+
+mock_provider:
+  responses:
+    - status: 200
+      body:
+        candidates:
+          - content: {role: model, parts: [{text: "Because."}]}
+            finishReason: STOP
+            index: 0
+        usageMetadata: {promptTokenCount: 40, candidatesTokenCount: 2, totalTokenCount: 42}
+    - status: 200
+      body:
+        candidates:
+          - content: {role: model, parts: [{text: "Because."}]}
+            finishReason: STOP
+            index: 0
+        usageMetadata: {promptTokenCount: 40, candidatesTokenCount: 2, totalTokenCount: 42}
+
+calls:
+  - operation: complete
+    messages:
+      - {role: system, content: "You are terse.", cache_breakpoint: {}}
+      - role: user
+        content:
+          - {type: text, text: "The report says the answer is 42.", cache_breakpoint: {ttl: "short"}}
+          - {type: text, text: "What is the answer?"}
+      - role: assistant
+        content:
+          - {type: text, text: "It is 42."}
+          - {type: text, text: "", signature: "sig-e", cache_breakpoint: {}}
+      - {role: user, content: "Why?"}
+    tools:
+      - name: get_weather
+        description: "Weather lookup."
+        parameters:
+          type: object
+          properties:
+            location: {type: string}
+          required: [location]
+        cache_breakpoint: {ttl: "long"}
+    config:
+      max_tokens: 256
+      prompt_cache: {automatic: true, ttl: "short"}
+    expected_wire_request_at:
+      contents[1].parts[1]: {text: "", thoughtSignature: "sig-e"}
+    expected:
+      response:
+        message: {role: assistant, content: [{type: text, text: "Because.", absent_keys: [signature]}], tool_calls: null}
+        finish_reason: stop
+        usage: {prompt_tokens: 40, completion_tokens: 2, total_tokens: 42}
+
+  - operation: complete
+    messages:
+      - {role: system, content: "You are terse."}
+      - role: user
+        content:
+          - {type: text, text: "The report says the answer is 42."}
+          - {type: text, text: "What is the answer?"}
+      - role: assistant
+        content:
+          - {type: text, text: "It is 42."}
+          - {type: text, text: "", signature: "sig-e"}
+      - {role: user, content: "Why?"}
+    tools:
+      - name: get_weather
+        description: "Weather lookup."
+        parameters:
+          type: object
+          properties:
+            location: {type: string}
+          required: [location]
+    config:
+      max_tokens: 256
+    expected:
+      response:
+        message: {role: assistant, content: [{type: text, text: "Because.", absent_keys: [signature]}], tool_calls: null}
+        finish_reason: stop
+        usage: {prompt_tokens: 40, completion_tokens: 2, total_tokens: 42}
+
+  - operation: complete
+    messages:
+      - {role: user, content: "What is the answer?"}
+    config:
+      prompt_cache: {ttl: "medium"}
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+  - operation: complete
+    messages:
+      - {role: user, content: "What is the answer?"}
+    config:
+      prompt_cache: {automatic: "true"}
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+  - operation: complete
+    messages:
+      - {role: user, content: "What is the answer?", cache_breakpoint: {ttl: "medium"}}
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+expected_wire_bytes_identical:
+  calls: [0, 1]

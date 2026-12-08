@@ -1,6 +1,6 @@
 # 023 — Langfuse Generation Rendering
 
-Verifies §8.4.3 Generation-specific fields (model, modelParameters, usage, metadata.{system,
+Verifies §8.4.3 Generation-specific fields (model, modelParameters, usageDetails, metadata.{system,
 response_model, response_id, finish_reason}) AND §8.7 input/output rendering when the Langfuse
 observer's `disable_provider_payload = false`. Includes a second case for §8.7's truncation-fallthrough
 rule.
@@ -12,7 +12,7 @@ rule.
   - `openarmature.llm.model` (and `gen_ai.request.model`) → `generation.model`
   - Each `gen_ai.request.*` param (per §5.5.2) → `generation.modelParameters.<suffix>` —
     `temperature`, `max_tokens` exercised here.
-  - `openarmature.llm.usage.*` (and `gen_ai.usage.*`) → `generation.usage.{input, output, total}`
+  - `openarmature.llm.usage.*` (and `gen_ai.usage.*`) → `generation.usageDetails.{input, output, total}`
   - `openarmature.llm.finish_reason` (and `gen_ai.response.finish_reasons[0]`) →
     `generation.metadata.finish_reason`
   - `gen_ai.system` → `generation.metadata.system`
@@ -46,8 +46,8 @@ rule.
 **What passes:**
 
 - `generation_rendering` case: `generation.model == "test-model"`, `modelParameters.temperature
-  == 0.0` and `modelParameters.max_tokens == 32`, `usage.input == 7` / `usage.output == 2` /
-  `usage.total == 9`, `metadata.finish_reason == "stop"`, `metadata.system == "openai"`,
+  == 0.0` and `modelParameters.max_tokens == 32`, `usageDetails.input == 7` / `usageDetails.output == 2` /
+  `usageDetails.total == 9`, `metadata.finish_reason == "stop"`, `metadata.system == "openai"`,
   `metadata.response_model == "test-model-v2"`, `metadata.response_id == "cc-23"`,
   `generation.input` parses as the supplied message list, `generation.output == "hello back"`.
 - `generation_rendering_truncated` case: `generation.input` is a raw string ending with the
