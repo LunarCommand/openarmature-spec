@@ -76,7 +76,7 @@
     the elements `expected_wire_request_at` reaches, among the exact positions)
   - docs/compatibility.md: the *OpenAI Chat Completions API* and *Anthropic Messages API* rows record the
     prompt-caching facts under *Vendor facts*, and the *Langfuse SDK* row records the usage-bucket rule,
-    the key names and the `usageDetails` field, each re-verified on the accept day
+    the key names and the `usageDetails` field, each re-verified for the accept
   - docs/conformance.md: the §5.16 row names `expected_wire_request_at`
   - spec/llm-provider/conformance/001-basic-completion.yaml (its harness note's list of the §5.16 wire
     assertions names `expected_wire_request_at`)
@@ -421,7 +421,8 @@ takes one of them. The mapping counts the `cache_control` entries it would send,
 top-level field, and MUST reject a request whose count exceeds four before sending, with
 `provider_invalid_request`. The count is of entries, not markers: markers merged onto one element count
 once, and a marker that lands nowhere counts zero. Anthropic's other limits stay with Anthropic and map by §8.2.3, among them its
-rule that a longer-lived breakpoint precede a shorter one.
+rule that a longer-lived breakpoint precede a shorter one and its rule that, with automatic caching, an
+explicit breakpoint on the last block carry the automatic one's `ttl`.
 
 **Usage.** §8.2.2's `usage` bullet changes to:
 
@@ -667,75 +668,80 @@ message, and on §8.2 it goes in `system`, after the caller's blocks.
 
 ### Vendor facts
 
-Checked on 2026-11-17. Checked again on 2026-12-03: the cache-write facts, OpenAI's request-level `ttl` and
-its `assistant` content forms, Anthropic's stream usage types, and everything under Langfuse. All are to be
-re-checked on the accept day:
+Checked on 2026-11-17, and again on 2026-12-03 for the cache-write facts, OpenAI's request-level `ttl` and
+its `assistant` content forms, Anthropic's stream usage types, and everything under Langfuse. Every fact
+below was re-checked for the accept on 2026-12-05, and `docs/compatibility.md` records it:
 
-- **Anthropic** ([prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)):
+- **Anthropic** ([prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching),
+  [Messages reference](https://platform.claude.com/docs/en/api/messages/create)):
   - The top-level `cache_control: {type: "ephemeral", ttl?}` turns on automatic caching. It places the
     breakpoint on the last cacheable block and moves it forward as a conversation grows.
   - `cache_control` goes on tool definitions, `system` blocks and message content blocks, including tool
     use and tool results.
   - There are at most four breakpoints, and the automatic one uses a slot; with four explicit breakpoints,
-    automatic caching returns a 400.
-  - `ttl` is `5m`, the default, or `1h`. Longer-lived entries must precede shorter ones.
+    automatic caching returns a 400. With automatic caching, an explicit breakpoint on the last block with
+    a different `ttl` also returns a 400, and one with the same `ttl` makes automatic caching a no-op. The
+    guide does not say which rule wins when the last of four explicit breakpoints has the same `ttl`.
+  - `ttl` is `"5m"`, the default, or `"1h"`: the Messages reference and the
+    [Python SDK](https://github.com/anthropics/anthropic-sdk-python/blob/main/src/anthropic/types/cache_control_ephemeral_param.py)
+    list both values. Longer-lived entries must come before shorter ones; the guide names no error for
+    the order.
   - Thinking blocks and empty text blocks cannot carry `cache_control`.
   - `system` takes a string or an array of text blocks. The Messages reference and the caching guide do
     not say whether Anthropic adds anything between several `system` blocks.
   - `input_tokens` counts only the tokens after the last breakpoint, and total input is
     `cache_read_input_tokens + cache_creation_input_tokens + input_tokens`.
-  - `usage.cache_creation` (nullable) splits the writes by lifetime into `ephemeral_5m_input_tokens` and
+  - `usage.cache_creation` splits the writes by lifetime into `ephemeral_5m_input_tokens` and
     `ephemeral_1h_input_tokens`, which sum to `cache_creation_input_tokens`. A five-minute write costs
     1.25× the base input price, a one-hour write 2×, and a cache read 0.1× (less on some models).
-  - On a stream, `message_start` carries a `Message`, whose usage type includes `cache_creation`.
-    `message_delta` usage (`MessageDeltaUsage`) has the flat counters only.
-  - Checked on 2026-12-03: the
+  - On a stream, the guide reads the usage from `message_start`. The
     [Python SDK](https://github.com/anthropics/anthropic-sdk-python/blob/main/src/anthropic/types/message_delta_usage.py)
     types `MessageDeltaUsage`'s `input_tokens`, `cache_read_input_tokens` and
-    `cache_creation_input_tokens` as optional, and its `output_tokens` as required.
+    `cache_creation_input_tokens` as optional and its `output_tokens` as required, and gives it no
+    `cache_creation` object. Its `output_tokens_details` and `server_tool_use` are outside this proposal.
   - A prompt below the model's minimum cacheable length is processed without caching and no error.
 - **OpenAI** ([Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create),
   [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)):
   - `prompt_cache_options: {mode?: "implicit" | "explicit", ttl?}` on the request, for `gpt-5.6` and later.
     The Chat Completions reference lists `ttl: "30m"` only: "Defaults to `30m`, which is currently the
-    only supported value."
-  - `prompt_cache_breakpoint: {mode: "explicit", ttl?: "30m" | "12h"}` on text, image, audio and file
-    content parts of any role.
+    only supported value." The guide documents a request-level `"12h"` for the Responses API only.
+  - `prompt_cache_breakpoint: {mode: "explicit", ttl?: "30m" | "12h"}` on content parts: text parts in
+    every role, and the image, audio and file parts that only `user` messages take.
   - At most four breakpoints are written per request. In implicit mode, that is the latest three explicit
     ones plus the implicit one.
   - `prompt_cache_retention` is deprecated in favor of `prompt_cache_options.ttl`.
   - Neither page says whether a model before `gpt-5.6` rejects or ignores `prompt_cache_options` and
-    `prompt_cache_breakpoint`. To be checked on the accept day.
-  - Checked on 2026-12-03: `assistant` content takes a string or an array of text parts. Neither page says
-    whether the model sees several text parts exactly as it sees one string of their joined text. To be
-    checked on the accept day, since an `assistant` message on which a breakpoint lands goes out as parts
-    (*Open questions*).
+    `prompt_cache_breakpoint`. The reference says only that parameter support can differ by model.
+  - `assistant` content takes a string or an array of text parts. Neither page says whether the model
+    sees several text parts exactly as it sees one string of their joined text, so *Open questions* 1
+    stays open.
   - Usage adds `prompt_tokens_details.cache_write_tokens` beside `cached_tokens`. The Chat Completions
-    `prompt_tokens_details` has no split of writes by lifetime; the guide documents one for the Responses
-    API only. To be checked on the accept day: if Chat Completions now splits them, the accept maps the
-    long part to `cache_creation_long_ttl_tokens` in §8.1.2.
+    `prompt_tokens_details` has no split of writes by lifetime. The guide documents one for the Responses
+    API only, as `input_tokens_details.cache_write_tokens_details`, so §8.1.2 maps no long part.
   - For `gpt-5.6` and later, a 30-minute write costs 1.25× the uncached input rate and a 12-hour write
     2.5×. These are the whole rate for the token, not a fee on top of input.
   - The guide describes breakpoints for the Responses API only, and the reference lists them on Chat
     Completions. This proposal follows the reference.
 - **Gemini** ([context caching](https://aistudio.google.com/docs/caching?generate-content=true)):
-  implicit caching is on by default for 2.5 and later, with no request control. Explicit caching uses the
-  `cachedContents` resource.
+  implicit caching is on by default for 2.5 and later, and the guide describes no request field to turn it
+  off. Explicit caching uses the `cachedContents` resource.
 - **Langfuse** ([token and cost tracking](https://langfuse.com/docs/observability/features/token-and-cost-tracking),
-  [built-in model prices](https://github.com/langfuse/langfuse/blob/main/worker/src/constants/default-model-prices.json)),
-  checked on 2026-12-03:
+  [built-in model prices](https://github.com/langfuse/langfuse/blob/main/worker/src/constants/default-model-prices.json)):
   - Usage keys are mutually exclusive buckets: `input` excludes every `input_*` value, and overlapping
     buckets count usage and inferred cost twice.
   - A flat usage map is stored unchanged, so its values must already be exclusive. Langfuse subtracts
-    cache counts from `input` itself only for an OpenAI-shaped usage object or OTel `gen_ai.usage.*`
-    attributes.
-  - Inferred cost prices each bucket at the model definition's price for that key.
-  - Every built-in OpenAI, Anthropic and Gemini definition that prices a cache read carries
-    `input_cache_read`, and every one that prices a cache write carries `input_cache_creation`. Other key
-    names for the same bucket carry the same price.
-  - Anthropic definitions also carry `input_cache_creation_5m` and `input_cache_creation_1h`.
-    `input_cache_creation` has the five-minute price, and `input_cache_creation_1h` the one-hour price. No
-    OpenAI or Gemini definition carries a one-hour key.
+    cache counts from `input` itself only for a usage object holding only OpenAI's usage fields, for OTel
+    `gen_ai.usage.*` or `llm.token_count.*` attributes, and in its own integrations, such as its OpenAI
+    wrapper.
+  - Inferred cost prices each bucket at the model definition's price for that exact key.
+  - The built-in OpenAI chat, Anthropic and Gemini definitions that price a cache read carry
+    `input_cache_read`, and those that price a cache write carry `input_cache_creation`. Other key names
+    for the same bucket carry the same price. No Gemini definition prices a write.
+  - Anthropic definitions that price a write also carry `input_cache_creation_5m` and
+    `input_cache_creation_1h`. `input_cache_creation` has the five-minute price, and
+    `input_cache_creation_1h` the one-hour price. No OpenAI or Gemini definition carries a one-hour key,
+    and the `gpt-5.6` and later definitions price `input_cache_creation` at 1.25× input, the 30-minute
+    rate.
   - The [API definition](https://cloud.langfuse.com/generated/api/openapi.yml) marks the observation's
     `Usage` object "Deprecated. Use usageDetails and costDetails instead." It defines `input`, `output`,
     `total`, `unit` and three cost fields, and no cache key. `usageDetails` maps any usage-type name to an
@@ -863,7 +869,7 @@ assert `usageDetails` where they asserted `usage`, and the four named predicates
   the same text marked or unmarked, whatever OpenAI does with several parts. But every marker on the
   message would land at the end of the joined text, so a marker on an earlier block would cache past the
   point the caller marked. The mapping does what the caller marked, and whether OpenAI shows several parts
-  as it shows their joined text is an accept-day check.
+  as it shows their joined text is left open (*Open questions*).
 - **Fixing where the prompt-augmentation directive goes in every request.** Requiring it in `system` would
   let fixtures assert its position, but would take away the message-list placement §8.2.5.1 allows today
   and give the caller nothing. What a caller needs is that the elements it marked go out as written, and
@@ -901,12 +907,13 @@ assert `usageDetails` where they asserted `usage`, and the four named predicates
 ## Open questions
 
 1. **If OpenAI shows several assistant text parts differently from their joined text.** An `assistant`
-   message on which a breakpoint lands goes out as parts, and an unmarked one as the joined string (§8.1). The accept-day
-   check (*Vendor facts*) confirms the model sees the two the same. If it does not, marking would change
-   what the model reads, against §3's rule that a marker affects cost only. Two ways out, to be chosen only
-   if the check fails: send every `assistant` message with a block list as parts, marked or not, so the
-   form never depends on a marker, at the cost of changing unmarked wire bytes and fixtures 043, 053 and
-   107; or revisit how a marked `assistant` message goes out.
+   message on which a breakpoint lands goes out as parts, and an unmarked one as the joined string (§8.1).
+   No OpenAI page says whether the model sees the two the same (*Vendor facts*, re-checked on
+   2026-12-05). If it does not, marking would change what the model reads, against §3's rule that a marker
+   affects cost only. Two ways out, to be chosen only if a difference is shown: send every `assistant`
+   message with a block list as parts, marked or not, so the form never depends on a marker, at the cost
+   of changing unmarked wire bytes and fixtures 043, 053 and 107; or revisit how a marked `assistant`
+   message goes out.
 
 ## Out of scope
 
