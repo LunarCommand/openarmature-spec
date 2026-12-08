@@ -185,7 +185,7 @@ outermost `invoke()` call, alongside the correlation ID. Implementations MUST:
   `detached_from_invocation_id`, `implementation_name`, `implementation_version`,
   `parallel_branches_branch_count`, `parallel_branches_error_policy`,
   `parallel_branches_parent_node_name`, `error_type`, `error_message`, `token_budget`,
-  `token_budget_exceeded`.
+  `token_budget_exceeded`, `cache_breakpoints`.
   Implementations MUST reject a caller key that exactly
   matches a reserved name at the `invoke()` API boundary, before any work begins, with the same
   per-language error idiom as the `openarmature.*` / `openarmature_*` / `gen_ai.*` reservation above. The match is
@@ -1083,22 +1083,27 @@ semconv opt-out is enabled (per §5.5.4):
 ##### 5.5.3.1 OA-namespaced cache attributes (stable-only mirror)
 
 When the llm-provider §6 `Response.usage` cache-stat fields are populated, implementations MUST
-emit the following two attributes on the LLM provider span:
+emit the following attributes on the LLM provider span:
 
 - `openarmature.llm.cache_read.input_tokens` — int. Sourced from
   `Response.usage.cached_tokens`. The count of input tokens that hit a prefix cache for this
   call. Emitted only when the `Response.usage.cached_tokens` field is populated (the provider
   reported a cache-read count, including the "reported miss" case of `0`); absent when the §6
   field is absent (the provider did not report cache statistics, e.g., vLLM without
-  `--enable-prompt-tokens-details`, or any provider with no implicit-cache reporting).
+  `--enable-prompt-tokens-details`, or any provider with no cache reporting).
 
 - `openarmature.llm.cache_creation.input_tokens` — int, optional. Sourced from
   `Response.usage.cache_creation_tokens`. The count of input tokens written to the cache during
-  this call. Emitted only when the §6 field is populated; absent otherwise. Populated primarily
-  by providers with explicit cache-control surfaces that report a discrete cache-creation count
-  alongside the cache-read count; absent for providers that only report implicit cache reads.
+  this call. Emitted only when the §6 field is populated; absent otherwise. Populated when the
+  provider reports a cache-write count, as llm-provider §8.1 and §8.2 do, and absent when it does
+  not, as §8.3 does.
 
-Both attributes follow the existing `disable_genai_semconv` opt-out (§5.5.4) — emission is
+- `openarmature.llm.cache_creation.long_ttl.input_tokens`: int, optional. Sourced from
+  `Response.usage.cache_creation_long_ttl_tokens`: the part of the cache-creation count written with
+  the `long` lifetime class (llm-provider §6 *Prompt caching*). Emitted only when the §6 field is
+  populated; absent otherwise.
+
+All three attributes follow the existing `disable_genai_semconv` opt-out (§5.5.4) — emission is
 suppressed when GenAI semconv attributes are suppressed, because the cache attributes are part
 of the response-attribute set §5.5.3 governs.
 
@@ -1113,7 +1118,8 @@ names §5.5 adopts directly per the carve-out), at which point a follow-on propo
 add the `gen_ai.*` parallels (or migrate to them outright per the policy's cutover guidance).
 Until that happens, OA-aware backends read the `openarmature.llm.cache_*.input_tokens`
 attributes; cross-vendor OTel backends will gain `gen_ai.*` attribute support only once the
-upstream attributes stabilize.
+upstream attributes stabilize. No upstream attribute splits cache writes by lifetime, so
+`openarmature.llm.cache_creation.long_ttl.input_tokens` has no `gen_ai.*` counterpart to wait for.
 
 #### 5.5.4 Opt-out flags
 
@@ -1331,8 +1337,9 @@ attributes (`openarmature.llm.input.messages`, `openarmature.llm.output.content`
 (`gen_ai.request.temperature`, `gen_ai.request.max_tokens`, etc.), the prompt-identity attribute
 family per prompt-management §12 / §8.4.4 (`openarmature.prompt.name`,
 `openarmature.prompt.version`, `openarmature.prompt.label`, `openarmature.prompt.template_hash`,
-`openarmature.prompt.rendered_hash`, `openarmature.prompt.group_name`), plus the OA-namespaced
-cross-cutting attributes (`openarmature.invocation_id`, `openarmature.node.name`, etc.) — in a
+`openarmature.prompt.rendered_hash`, `openarmature.prompt.group_name`), the §5.5.16 prompt-cache
+settings and breakpoint locators (as the `prompt_cache` and `cache_breakpoints` fields), plus the
+OA-namespaced cross-cutting attributes (`openarmature.invocation_id`, `openarmature.node.name`, etc.) — in a
 structured form
 rather than as separate span attributes. The event's identity / scoping surface includes the §6
 `fan_out_index_chain` / `branch_name_chain` lineage; the OTel LLM span renders from this event and
@@ -1722,6 +1729,48 @@ never affects the request (prompt-management §3). On an exceedance the implemen
 *Diagnostic event names*) and set the Langfuse generation's `observation.level = "WARNING"` (§8.4.3);
 those WARNING surfaces are SHOULD, while the span attribute + the §11 metrics are MUST. This is proposal
 0083.
+
+#### 5.5.16 Prompt-cache settings
+
+The usage counts (§5.5.3.1) show what a call's caching did. They do not show what the caller asked for,
+which is what explains a miss, such as a breakpoint placed after a message that changes on every call. The
+LLM provider span carries the call's prompt-cache settings (llm-provider §6 `prompt_cache`) and where its
+cache breakpoint markers (llm-provider §3) sit:
+
+| Attribute | Type | Source |
+|---|---|---|
+| `openarmature.llm.request.prompt_cache.automatic` | bool | `prompt_cache.automatic`, when set |
+| `openarmature.llm.request.prompt_cache.ttl` | string, `"short"` or `"long"` | `prompt_cache.ttl`, when set |
+| `openarmature.llm.request.cache_breakpoints` | string array | one locator per cache breakpoint marker on the request; absent when the request carries none |
+
+A locator names a marked element of the request, with zero-based indices:
+
+- `tools[i]`: the `i`-th `Tool` in the tool list the caller passed to `complete()`.
+- `messages[i]`: the `i`-th message, marked as a whole.
+- `messages[i].content[j]`: the `j`-th content block of the `i`-th message.
+
+Message indices count in the message list as sent, the list the typed event's `input_messages` carries
+(graph-engine §6), so a locator names the same message there. Under call-level retry that is the attempt's
+list, and on the prompt-augmentation path it includes the message the mapping added, so a marked message
+after it counts it. Locators appear in the order their elements end in the request: tools in list order,
+then messages in order, and within a message its marked blocks in order, then the message itself when it
+is marked.
+
+The attributes describe the request in OA's own terms, not any mapping's wire form. A marker that lands
+nowhere on the wire (llm-provider §3 *A marker that lands nowhere*), such as one on a `Tool` under §8.1,
+still has a locator, and a Gemini call still carries all three attributes. A marker's own `ttl` is not
+recorded. A `prompt_cache` subfield that is malformed (llm-provider §6 *Prompt caching*) is not recorded
+either: the call is rejected before sending, its typed event's `prompt_cache` leaves the subfield out, and
+a span emitted for the call carries no attribute for it. Whether a call rejected before sending gets a
+span is not settled here.
+
+The attributes are settings and positions, not content, so `disable_provider_payload` does not gate them,
+as it does not gate the tool-call identity attributes (§5.5.10). `disable_genai_semconv` gates the §5.5.2
+request-parameter attributes and the §5.5.3 response set, and these are in neither, so it does not gate
+them either. As with §5.5.2's attributes, absence means the setting was not supplied, or was malformed on
+a call rejected before sending, and under call-level retry each attempt's span records its own request
+after any per-attempt override. The attributes render from the typed event's `prompt_cache` and
+`cache_breakpoints` fields (graph-engine §6, §5.5.7).
 
 ### 5.6 Cross-cutting attributes
 
@@ -2352,7 +2401,7 @@ Langfuse exposes a small set of entity types relevant to this mapping:
   view, and contains a tree of Observations.
 - **Observation.** A unit of work nested under a Trace. Three concrete types:
   - **Span.** Generic timed work — node executions, subgraph dispatch, fan-out dispatch.
-  - **Generation.** LLM call. Adds `input`, `output`, `model`, `modelParameters`, `usage`,
+  - **Generation.** LLM call. Adds `input`, `output`, `model`, `modelParameters`, `usageDetails`,
     `prompt` (link to a Prompt entity) on top of the base Span fields.
   - **Event.** Point-in-time signal with no duration. Not used by this mapping; reserved for
     future proposals.
@@ -2688,18 +2737,55 @@ parity is what would break if either side kept walking to the nearest *open* anc
 |---|---|
 | `openarmature.llm.model` (and `gen_ai.request.model`) | `generation.model` |
 | Each `gen_ai.request.*` request-parameter attribute defined in §5.5.2 | `generation.modelParameters.<suffix>` — the §5.5.2 attribute's suffix after `gen_ai.request.` becomes the key under `modelParameters` (e.g., `gen_ai.request.temperature` → `modelParameters.temperature`). Emitted only when the source attribute is set. As §5.5.2 evolves to add further request-parameter attributes, the Langfuse `modelParameters` set expands by inclusion without further §8.4.3 edits. |
+| `openarmature.llm.request.prompt_cache.automatic` (§5.5.16) | `generation.modelParameters.prompt_cache_automatic` |
+| `openarmature.llm.request.prompt_cache.ttl` (§5.5.16) | `generation.modelParameters.prompt_cache_ttl` |
 | `openarmature.llm.input.messages` (when payload enabled per §5.5.4) | `generation.input` (parsed back from the JSON-encoded OA attribute string to the native message-list structure) |
 | `openarmature.llm.output.content` (when payload enabled per §5.5.4) | `generation.output` |
 | `openarmature.llm.request.extras` (when payload enabled per §5.5.4) | `generation.metadata.request_extras` (the JSON-encoded OA attribute parsed back to a native object) |
-| `openarmature.llm.usage.prompt_tokens` (and `gen_ai.usage.input_tokens`) | `generation.usage.input` (Langfuse Usage record's input field) |
-| `openarmature.llm.usage.completion_tokens` (and `gen_ai.usage.output_tokens`) | `generation.usage.output` |
-| `openarmature.llm.usage.total_tokens` | `generation.usage.total` |
+| `openarmature.llm.usage.prompt_tokens` (and `gen_ai.usage.input_tokens`), less `openarmature.llm.cache_read.input_tokens` and `openarmature.llm.cache_creation.input_tokens` | `generation.usageDetails.input` |
+| `openarmature.llm.cache_read.input_tokens` | `generation.usageDetails.input_cache_read` |
+| `openarmature.llm.cache_creation.input_tokens`, less `openarmature.llm.cache_creation.long_ttl.input_tokens` | `generation.usageDetails.input_cache_creation` |
+| `openarmature.llm.cache_creation.long_ttl.input_tokens` | `generation.usageDetails.input_cache_creation_1h` |
+| `openarmature.llm.usage.completion_tokens` (and `gen_ai.usage.output_tokens`) | `generation.usageDetails.output` |
+| `openarmature.llm.usage.total_tokens` | `generation.usageDetails.total` |
 | `openarmature.llm.finish_reason` (and `gen_ai.response.finish_reasons[0]`) | `generation.metadata.finish_reason` |
 | `gen_ai.system` | `generation.metadata.system` |
 | `gen_ai.response.model` (when set) | `generation.metadata.response_model` |
 | `gen_ai.response.id` (when set) | `generation.metadata.response_id` |
+| `openarmature.llm.request.cache_breakpoints` (§5.5.16) | `generation.metadata.cache_breakpoints` |
 
-Each `generation.usage` counter is **omitted** when its source counter is not reported (absent, or malformed per llm-provider §7 *Malformed usage counter*) — the Langfuse `Usage` record carries only the counters the provider reported, as the `Embedding` / `Retriever` observations' `usageDetails` already omit a not-reported figure.
+Each `generation.usageDetails` key is **omitted** when its source counter is not reported (absent, or
+malformed per llm-provider §7 *Malformed usage counter*), so the Langfuse usage map carries only the
+counters the provider reported, as the `Embedding` / `Retriever` observations' `usageDetails` already omit a
+not-reported figure. A counter that is not reported subtracts nothing: when the counter a key starts from is
+not reported, that key is omitted and the others are still sent. A key whose subtraction comes out negative,
+because the provider reported more cached tokens than input tokens or more long-lifetime writes than
+writes, is omitted too.
+
+**Usage keys.** Langfuse treats each key of a generation's usage as a separate bucket and counts each token
+in exactly one. It stores a usage map as sent, without subtracting anything, and prices each bucket at the
+model's price for that key. So `input` MUST leave out the tokens read from or written to a cache, which
+have buckets of their own. The Generation's usage MUST be sent as `usageDetails`, Langfuse's open usage
+map, and MUST NOT be sent as `usage`, the older field the Langfuse API marks deprecated, whose token counts
+are `input`, `output` and `total` with no cache key; §8.4.5 and §8.4.7 send theirs as `usageDetails` too.
+`total` is always the provider's `total_tokens`, never a sum of the buckets: a provider's total can count
+tokens no bucket holds, as Gemini's can, and a bucket can be omitted (above).
+
+`input_cache_read` and `input_cache_creation` are the key names Langfuse's built-in price definitions
+carry for every OpenAI, Anthropic and Gemini model that prices a cache read or write, so one pair serves
+every mapping. `input_cache_creation` carries the short-lifetime write price. `input_cache_creation_1h`
+carries the long-lifetime price, and only Anthropic definitions have it; only llm-provider §8.2 reports the
+long part, so the key reaches Langfuse only for Anthropic calls. An OpenAI call that writes with the `long`
+class is priced at the short rate. Chat Completions reports its writes without a lifetime split, and
+Langfuse's OpenAI definitions carry no one-hour price, so no key the mapping could send would price them
+right. The mapping does not infer the split from the request: llm-provider §6's usage fields carry what the
+provider reports.
+
+**Cache settings.** The three §5.5.16 rows are each emitted only when their source attribute is set. The
+two settings sit in `modelParameters` beside the §5.5.2 request settings. The locators describe the
+request's layout rather than a model setting, so they go to `metadata`, under a key §3.4 reserves. None of
+the three is gated by `disable_provider_payload`, and a failed Generation carries them as a successful one
+does, from the `LlmFailedEvent` (graph-engine §6).
 
 When a generation's finish_reason is an error condition (e.g., `"content_filter"`, `"length"` —
 vendor-specific), the implementation MAY also set `observation.level = "WARNING"` to surface the
@@ -2724,12 +2810,12 @@ when no bound is evaluable (all relevant counters not-reported, per 0101).
 **Failed Generation for `structured_output_invalid`.** On a `structured_output_invalid` failure (the
 graph-engine §6 `LlmFailedEvent` response-side surface, per §5.5.7), the **failed** Generation populates
 the same Generation fields the table above maps for a success — `generation.output` from `output_content`
-(payload-gated per §5.5.4), `generation.usage` from the usage record, and
+(payload-gated per §5.5.4), `generation.usageDetails` from the usage record, and
 `generation.metadata.finish_reason` / `response_model` / `response_id` — **in addition to** its
 `level = "ERROR"` + `openarmature.error.category` mapping (§8.4.2), not in place of it. The failed
 generation thus shows the raw output, real token usage, and the stop reason (`finish_reason == "length"`
 = truncation) rather than null / zero. Every other failure category carries no response, so its failed
-Generation has `output` / `usage` absent as before.
+Generation has `output` / `usageDetails` absent.
 
 **Failed Generation error message (payload-gated).** Independently of the response-side output above, a failed
 Generation of any category, sourced from the graph-engine §6 `LlmFailedEvent` (§5.5.7), carries `error_type` in
@@ -2755,7 +2841,7 @@ only. On a successful call (after any retries) the single Generation is the term
 typed `LlmCompletionEvent` reports (§5.5.7, fired per completion), carrying the response (usage /
 output / finish_reason); on retry exhaustion it is the terminal failed Generation
 (`observation.level = "ERROR"` + the §4 category, per the §8.4.2 mapping — and, when that terminal failure
-is `structured_output_invalid`, additionally carrying `generation.output` / `usage` /
+is `structured_output_invalid`, additionally carrying `generation.output` / `usageDetails` /
 `metadata.finish_reason` from the `LlmFailedEvent` response-side surface, per the *Failed Generation*
 note above). This differs from **node-level** retry (pipeline-utilities §6.1) —
 where each node attempt is its own logical run and §8.3 renders one observation per attempt, keyed
@@ -3053,8 +3139,9 @@ observer's setting (per §8.9). When the flag is `false`, the observer:
 
 When the flag is `true` (default), `generation.input`, `generation.output`,
 `generation.metadata.request_extras`, and a failed Generation's `generation.metadata.error_message`
-MUST NOT be set on the Generation observation. Other fields (model, modelParameters, usage,
-metadata.system, metadata.response_model, metadata.response_id, prompt linkage) continue to emit per
+MUST NOT be set on the Generation observation. Other fields (model, modelParameters, usageDetails,
+metadata.system, metadata.response_model, metadata.response_id, metadata.cache_breakpoints, prompt
+linkage) continue to emit per
 §8.4.3 and §8.4.4 regardless of the payload flag, as does a failed Generation's
 `metadata.error_type` and its error category / `statusMessage`, which are classifications rather than
 harvested text (§5.5.4, §8.4.2).
@@ -3165,7 +3252,8 @@ Not covered by this section; deferred to follow-on proposals:
   OA spec does not currently address. A future `openarmature.score.*` attribute family and
   corresponding Langfuse `score` API call would land via a separate proposal.
 - **Langfuse Cost / Custom token pricing.** Cost computation belongs to the Langfuse-side or to
-  a future OA cost-tracking capability; this mapping uses Langfuse's standard `usage` shape only.
+  a future OA cost-tracking capability; this mapping uses Langfuse's `usageDetails` map, with the key
+  names its built-in price definitions carry.
 - **LangfusePromptBackend caching policy.** Backend-side caching is permitted by
   prompt-management §5 and is implementation-defined; this mapping does not constrain it.
 
@@ -3525,3 +3613,4 @@ values are stated to be strings so the rule does not silently reach a structured
 - §11.5 *Conformance support*: the metric-capture primitive records each measurement individually, as a recording hook sees it, rather than through an aggregating in-memory `MetricReader`, so conformance-adapter §5.8's complete `metrics` list can count a repeated recording by [proposal 0127](../../proposals/0127-assertion-matching-rules.md)
 - §2, §3.4, §4.4, §4.5, §5.5.7, §5.5.9, §5.5.12, §5.5.14 and §6 use language-neutral notation. The Python configuration example and the observer and middleware code blocks become prose and pseudo-code, the `isinstance(...)` examples name the event type an observer filters on, single-language names such as `add_subgraph_node` and `ContextVar` become plain words, and the middleware-driven block restores the previous current span when its span ends. No behavior change; spec v0.120.1 (clarification, no proposal)
 - §3.4, §5.5, §5.5.4, §5.5.6, §5.5.13, §6, §8.4 to §8.4.7, §8.7, §8.9 and §11.1 use language-neutral notation. Python's `None`, `True` and `False` become `null`, `true` and `false`, keyword arguments are written `name: value`, and §3.4's metadata type is `dict<string, AttributeValue>`. §8.4.1's trace hooks are written as returning `InputValue` and `OutputValue`, with the null return stated in the text that follows. No behavior change; spec v0.120.2 (clarification, no proposal)
+- §3.4 reserves `cache_breakpoints`. §5.5.3.1's cache-creation attribute is populated whenever the provider reports a cache-write count, and the new `openarmature.llm.cache_creation.long_ttl.input_tokens` carries the writes made with the `long` lifetime class. New §5.5.16 puts the caller's prompt-cache settings and the locators of its cache breakpoint markers on the LLM provider span, ungated by `disable_provider_payload` and `disable_genai_semconv`, and §5.5.7's typed event carries both. §8.4.3 sends the Generation's usage as `usageDetails`, never the deprecated `usage`, with cache reads and writes as their own keys (`input_cache_read`, `input_cache_creation`, `input_cache_creation_1h`) and `input` net of them, while `total` stays the provider's total; it maps the cache settings to `modelParameters` and the locators to `metadata.cache_breakpoints`. §8.2, §8.7 and §8.10 name `usageDetails` in place of `usage`, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)

@@ -70,6 +70,7 @@ A message is a record with the following fields:
 | `content` | conditional (see below) | Text content of the message, OR a non-empty ordered sequence of content blocks per §3.1. `user` messages MAY carry text or image blocks; `assistant` messages MAY carry text, thinking, and redacted-thinking blocks (per the per-role constraints below). |
 | `tool_calls` | only on `assistant` | Ordered list of `ToolCall` records the model is requesting. |
 | `tool_call_id` | required on `tool` | The `id` of the matching `assistant` tool call. |
+| `cache_breakpoint` | optional | A cache breakpoint marker, a record `{ttl?: "short" \| "long"}` (*Cache breakpoints*, below). Marks the end of a prompt prefix the provider should cache: everything in the request up to and including the marked element. `ttl` is this breakpoint's lifetime class (§6 *Prompt caching*); when absent, the call's `prompt_cache.ttl` applies, and when that is absent too, the provider's default. |
 
 Per-role constraints:
 
@@ -154,6 +155,43 @@ across providers cleanly without id rewriting. Applications that need a unified 
 MAY rewrite ids at their own boundary; the spec keeps the abstraction transparent and leaves that
 choice to the application.
 
+**Cache breakpoints.** A message, a text block (§3.1.1), an image block (§3.1.2) and a `Tool` (§4) MAY
+carry a `cache_breakpoint` marker. A thinking or redacted-thinking block has no marker field: no provider
+caches one directly, and both are replayed exactly as received. The marker is request-side only, and a
+mapping MUST NOT set it on a `Response`. It affects what the provider caches, and so what the call costs,
+never what the model answers.
+
+- **Where a message marker lands.** A marker on a message MUST go on the last element the mapping sends
+  for that message that can carry a breakpoint, after any strip and drop the mapping applies (§3.1.7).
+  Each §8.X mapping names those elements: on §8.2 they include the message's `tool_use` blocks and
+  exclude its thinking and redacted-thinking blocks, and on §8.1 they are the message's content parts,
+  which tool calls are not. When the message sends no such element, as a tool-call-only message under
+  §8.1 or a thinking-only message under §8.2, the mapping sends nothing for the marker.
+- **Markers on one element.** Two markers can land on the same wire element, as when a marked message's
+  last block is marked too. Markers that land on one element MUST make one breakpoint there. A marker's
+  lifetime class is its own `ttl`, else the call's `prompt_cache.ttl`, and a marker with neither has
+  none. The breakpoint MUST carry the longest class any of its markers has, and none when none has one,
+  so the provider's default applies. So `long` beats `short`, and either beats no class: a long-lived
+  entry also serves reads within the short lifetime, so every marker is honored.
+- **A marker that lands nowhere.** A mapping MUST NOT reject a request because a marker has nowhere to
+  go on its wire, as §6 *Prompt caching* rules for `prompt_cache`. A marker on a `Tool` under §8.1, a
+  message marker as above, or a marker on a block the mapping drops, such as an empty signed text block
+  under §3.1.7, sends nothing. The request is otherwise sent as the same request unmarked would be, and
+  the span still records the marker's locator (observability §5.5.16).
+- **A malformed marker.** A marker's `ttl` that is present and not `null` MUST be `"short"` or
+  `"long"`. A `null` counts as absent, as §6's null-skip rule has it for declared fields: a `null` `ttl`
+  is as if unset, and a `null` `cache_breakpoint` is no marker. A call carrying a marker, on a message, a
+  block or a `Tool`, that breaks this rule MUST be rejected at pre-send validation with
+  `provider_invalid_request` (§7), as an image block's out-of-range `detail` is. A marker with a subkey
+  other than `ttl`, or one that is neither a record nor `null`, is unspecified.
+- **Validation.** Beyond a malformed `ttl`, a marker does not change this section's validation: a
+  message with a well-formed marker is valid exactly when the same message unmarked is. The one other
+  pre-send rejection a marker can cause is §8.2's four-breakpoint limit.
+- **Not payload.** A marker is not part of a message's payload. Observability §5.5.1 serializes a message
+  and its blocks by closed field lists, which leave it out, and the typed event's `input_messages`
+  (graph-engine §6) carries no marker on a message or a block. The span records where the markers sit
+  instead (observability §5.5.16).
+
 ### 3.1 Content blocks
 
 A **content block** is a typed record with a discriminator field identifying the block type.
@@ -171,6 +209,7 @@ A text block is a record:
 | `type` | yes | The literal string `"text"`. |
 | `text` | yes | A non-empty string, or the empty string when the block carries a `signature` (below). |
 | `signature` | optional | An opaque provider-issued reasoning-continuity token, present only when the provider attaches one to a text block (e.g. Gemini's `thoughtSignature` on a text part). Same semantics as `ToolCall.signature`: preserved verbatim, passed back to the same provider, never constructed / modified / interpreted by callers; provider-bound (§3.1.7). |
+| `cache_breakpoint` | optional | A cache breakpoint marker (§3 *Cache breakpoints*), under §3's rule for a malformed marker. |
 
 A text block is the content-array equivalent of the text-string form. A user message containing
 exactly one text block with text `T` is normatively equivalent to a user message with
@@ -192,6 +231,7 @@ An image block is a record:
 | `source` | yes | One of `url` or `inline` (per §3.1.3). |
 | `media_type` | conditional | Required when `source` is `inline`; ignored when `source` is `url` (the provider infers the media type from the URL's payload). Implementations MUST accept the IANA media types `image/png`, `image/jpeg`, and `image/webp` at minimum, and MAY accept additional `image/*` media types they document support for. Portable users SHOULD restrict to the three guaranteed types. |
 | `detail` | optional | A hint to the provider about the desired image-processing fidelity. One of `"auto"`, `"low"`, `"high"`. Default is `"auto"`. Providers that do not honor a detail hint MUST ignore it without error. |
+| `cache_breakpoint` | optional | A cache breakpoint marker (§3 *Cache breakpoints*), under §3's rule for a malformed marker. |
 
 #### 3.1.3 Image source
 
@@ -307,6 +347,7 @@ A `Tool` record:
 | `name` | String identifier. MUST be unique within a single `complete()` call's `tools` list. |
 | `description` | String describing the tool's behavior. Sent to the model. |
 | `parameters` | A JSON Schema (object schema) describing the argument record. MUST be a valid JSON Schema; implementations SHOULD validate at call time. |
+| `cache_breakpoint` | Optional. A cache breakpoint marker (§3 *Cache breakpoints*): the prefix it marks ends with this tool's definition. §3's rule for a malformed marker applies. |
 
 The `parameters` field is JSON Schema, not a language-native schema type. This keeps the spec
 provider-agnostic (every supported wire format expects JSON Schema) and language-agnostic
@@ -500,7 +541,7 @@ A `Response` record:
 |---|---|
 | `message` | The assistant message returned by the model. Always `role: "assistant"`. May carry `tool_calls`. When the bound provider's §8.X mapping surfaces provider-emitted reasoning content, `message.content` is a content-block sequence that MAY include `ThinkingBlock` / `RedactedThinkingBlock` entries (per §3.1.4 / §3.1.5); mappings that do not surface reasoning content return text-only content. |
 | `finish_reason` | One of `"stop"`, `"length"`, `"tool_calls"`, `"content_filter"`, `"error"`. See below. |
-| `usage` | A record `{prompt_tokens, completion_tokens, total_tokens, cached_tokens?, cache_creation_tokens?}`. Each declared field is a non-negative integer or `null`. The first three (`prompt_tokens`, `completion_tokens`, `total_tokens`) MUST be `null` together when the provider does not report usage. The two optional fields surface prefix-cache statistics when the provider returns them: `cached_tokens` is the count of input tokens that hit a prefix cache ("reported miss" is `0`, distinct from absent — see below); `cache_creation_tokens` is the count of input tokens written to the cache during the call (typically populated by providers with explicit cache-control surfaces; absent or `0` otherwise). Each §8.X wire-format mapping documents the provider response field these values are sourced from. Absent (`null` / `None` / `undefined`, per the language's idiom) when the provider does not report the corresponding cache statistic. A counter **present on the wire but malformed** (a non-integer, a negative, a boolean) is treated as *not reported* — that counter is `null`, the others stand, never raised or repaired (§7 *Malformed usage counter*). |
+| `usage` | A record `{prompt_tokens, completion_tokens, total_tokens, cached_tokens?, cache_creation_tokens?, cache_creation_long_ttl_tokens?}`. Each declared field is a non-negative integer or `null`. The first three (`prompt_tokens`, `completion_tokens`, `total_tokens`) MUST be `null` together when the provider does not report usage. `prompt_tokens` counts every input token the call sent, including tokens read from a cache and tokens written to one. The optional fields surface prefix-cache statistics when the provider returns them, for a read or write under any caching mode: `cached_tokens` is the count of input tokens that hit a prefix cache ("reported miss" is `0`, distinct from absent — see below); `cache_creation_tokens` is the count of input tokens written to the cache during the call (populated when the provider reports a cache-write count; absent when it does not); `cache_creation_long_ttl_tokens` is the part of `cache_creation_tokens` written with the `long` lifetime class (*Prompt caching*, below), absent when the provider does not report its cache writes by lifetime, with `0` a reported zero. `cached_tokens` and `cache_creation_tokens` break out parts of `prompt_tokens`, so each is at most `prompt_tokens`, and `cache_creation_long_ttl_tokens` is at most `cache_creation_tokens`. Each §8.X wire-format mapping documents the provider response field these values are sourced from. Absent (`null` / `None` / `undefined`, per the language's idiom) when the provider does not report the corresponding cache statistic. A counter **present on the wire but malformed** (a non-integer, a negative, a boolean) is treated as *not reported* — that counter is `null`, the others stand, never raised or repaired (§7 *Malformed usage counter*). |
 | `raw` | The parsed provider response, as a language-idiomatic representation of deserialized JSON (Python: `dict[str, Any]`; TypeScript: `Record<string, unknown>`). MUST be populated on every successful return. Carries everything the provider returned — including fields the spec does not normalize (logprobs, content-filter details, provider-specific extensions). The normalized fields above are derived from `raw`; the two views MUST be consistent (modifying one does not affect the other, since both are immutable from the caller's perspective). |
 | `parsed` | The parsed and validated structured value when the call supplied a `response_schema` and the model returned structured content. The value conforms to the supplied `response_schema`. Absent (`null` / `None` / `undefined`, per the language's idiom) on calls that did not supply a `response_schema`, and on responses whose `finish_reason` is `"tool_calls"` (regardless of whether `message.content` is also populated, per the §3 assistant-message contract). |
 
@@ -550,6 +591,26 @@ A `RuntimeConfig` record:
 | `frequency_penalty` | Float, optional. Penalty on token frequency; commonly `[-2.0, 2.0]` per the OpenAI reference. Cross-vendor: OpenAI, Mistral, Cohere, and most OpenAI-compatible servers accept this name directly; Anthropic and Gemini map to vendor-specific equivalents at the wire layer. |
 | `presence_penalty` | Float, optional. Penalty on token presence; commonly `[-2.0, 2.0]`. Same cross-vendor framing as `frequency_penalty`. |
 | `stop_sequences` | List of strings, optional. Stop sequences. When any string in the list appears in the generated text, generation halts. The OA declared name matches the OpenTelemetry GenAI semconv (`gen_ai.request.stop_sequences`) and the wire-key convention used by most cross-vendor providers (Anthropic uses `stop_sequences`, Gemini uses `stopSequences`). The OpenAI-compatible wire mapping (§8.1) translates this field to OpenAI's request-body key `stop`. Per-provider limits MAY differ (OpenAI accepts up to four; others vary) and are enforced at the wire layer by the provider, not by the framework. |
+| `prompt_cache` | Record, optional. `{automatic?: bool, ttl?: "short" \| "long"}`. Prompt-caching settings for the call. `automatic` turns on (`true`) or off (`false`) the provider's automatic caching, which places one breakpoint at the end of the cacheable prompt and moves it forward as a conversation grows. `ttl` is the lifetime of the cache entries the call writes, as one of two portable classes (*Prompt caching*, below), and the lifetime class of a cache breakpoint marker (§3) that has no `ttl` of its own. Each subfield follows the null-skip rule: an absent subfield sends nothing, and the provider's own default applies. |
+
+**Prompt caching.** `prompt_cache` is a cost setting: it does not change what the model answers. A
+mapping whose provider has no such setting sends nothing for it (§8.3), and a mapping that cannot honor a
+well-formed `prompt_cache` MUST NOT reject it. The two lifetime classes stand for each vendor's two
+documented lifetimes, and each §8.X mapping sends the vendor value its class maps to:
+
+| | `short` | `long` |
+|---|---|---|
+| §8.1 OpenAI | `"30m"` | `"12h"` on a breakpoint; not sent on the request |
+| §8.2 Anthropic | `"5m"` | `"1h"` |
+| §8.3 Gemini | (not sent) | (not sent) |
+
+A `prompt_cache.ttl` that is present and not `null` MUST be `"short"` or `"long"`, and a
+`prompt_cache.automatic` that is present and not `null` MUST be a boolean. A `null` subfield counts as
+absent, per *Null-skip semantics* below. A call that breaks either rule MUST be rejected at pre-send
+validation with `provider_invalid_request` (§7). The same `ttl` rule binds a cache breakpoint marker (§3).
+A `prompt_cache` with a subkey other than these two, or one that is neither a record nor `null`, is
+unspecified. Beyond a malformed value, `prompt_cache` causes a rejection only through the managed-field
+rules, when an extras key conflicts with a field it produces (§8.1.1, §8.2.1), as for any declared field.
 
 **Extras container.** Implementations **MUST** carry a call's undeclared fields in a container on the
 config record that is distinct from, and addressable separately from, its declared fields, so that a caller
@@ -581,12 +642,14 @@ enforces a mapping-level contract (a managed-internal key the caller does not ot
 **produces the field as the wire realization of a declared OA field** — a `RuntimeConfig` or `complete()`
 parameter the caller sets through the sanctioned declared path, which the mapping emits under the field's **wire**
 name (which may be renamed from the declared name, e.g. `stop_sequences` → `stop`). A field managed under **(b)**
-is managed **only while the mapping is producing it** — while the declared field is set; when the declared field
-is **absent** the mapping emits no such key, the field is **not** managed, and a colliding extras key keeps the
-untouched pass-through above, preserving the escape hatch for a raw wire value the declared field does not model.
-A declared field whose value is **always determined** (a mode switch such as `stream`) has no
-'declared-field-absent' branch — each mapping that realizes it on the wire, **or** whose own consumer a
-colliding extras value would break, manages it on **every** call (see the per-mapping §8.x enumerations; a
+is managed **only while the mapping is producing it**. When the mapping emits no such key, because the declared
+field is **absent** or because its value produces none (as §8.1 sends no `prompt_cache_options` for
+`prompt_cache: {ttl: "long"}`), the field is **not** managed, and a colliding extras key keeps the untouched
+pass-through above, preserving the escape hatch for a raw wire value the declared field does not model.
+A declared field whose value is **always determined** (a mode switch such as `stream`) is never unmanaged by
+either branch: each mapping that realizes it on the wire, **or** whose own consumer a
+colliding extras value would break, manages it on **every** call, including a call whose value produces no key
+(see the per-mapping §8.x enumerations; a
 mapping that neither realizes it nor is broken by it — e.g. §8.3 Gemini, which selects streaming by endpoint
 rather than a body field — has nothing to manage). A §8.x mapping that manages a field **MUST** enumerate the
 keys it manages (and, under **(b)**, the declared field each one realizes).
@@ -806,7 +869,11 @@ An implementation:
 Where a mapping **derives** `total_tokens` (§8.2 — the providers that do not return a total on the wire),
 a derived total whose addend is not reported (malformed or absent) is **itself not reported** (`null`); a
 mapping **MUST NOT** substitute the surviving addend as the total, which would report a figure the
-provider never sent.
+provider never sent. The same holds where a mapping derives `prompt_tokens` (§8.2, which adds the cache
+counters to `input_tokens`), except that a cache counter the response does not carry adds nothing: a
+response without cache counters, from a server or proxy that leaves them out, still reports its input
+count. A malformed cache counter makes `prompt_tokens`, and so a total derived from it, not reported, and a
+mapping **MUST NOT** substitute `input_tokens` alone.
 
 The rule binds every surface that renders a counter, not only `Response.usage`: the typed
 `LlmCompletionEvent.usage` (graph-engine §6) **mirrors the response** — a partially-malformed record
@@ -1069,9 +1136,12 @@ The §3 message list maps onto the OpenAI `messages` field:
 |---|---|---|
 | `system` | `system` | Direct mapping. |
 | `user` | `user` | When `content` is a string, maps directly. When `content` is a content-block sequence (§3.1), maps to OpenAI's content-array form per §8.1.1.1. |
-| `assistant` (no tool calls) | `assistant` | `content` becomes OpenAI's `content`. |
-| `assistant` (with tool calls) | `assistant` | `content` becomes OpenAI's `content` (may be `null` per OpenAI's schema if empty). `tool_calls` becomes OpenAI's `tool_calls` array. |
+| `assistant` (no tool calls) | `assistant` | `content` becomes OpenAI's `content`. A content-block sequence becomes one string: the text blocks left after the thinking strip and the §3.1.7 drop (below), joined in order with no separator. When a cache breakpoint lands on the message, the content goes out as parts instead (*Cache breakpoints*, below). |
+| `assistant` (with tool calls) | `assistant` | `content` becomes OpenAI's `content` as in the row above (may be `null` per OpenAI's schema if empty). `tool_calls` becomes OpenAI's `tool_calls` array. |
 | `tool` | `tool` | `content` becomes OpenAI's `content`. `tool_call_id` becomes OpenAI's `tool_call_id`. |
+
+A message that carries a cache breakpoint marker (§3) can go out in another form; *Cache breakpoints*,
+below, says how.
 
 A spec `ToolCall` `{id, name, arguments}` maps to an OpenAI tool call entry as:
 ```json
@@ -1111,6 +1181,7 @@ The §6 `RuntimeConfig` declared fields map to the OpenAI request body as follow
   field on emission. Implementations of the OpenAI-compatible mapping MUST perform this rename;
   emitting `stop_sequences` directly to the OpenAI request body would not be recognized by
   OpenAI's server.
+- `prompt_cache`: realizes as the request-body object `prompt_cache_options` (*Prompt caching*, below).
 
 The bound model identifier becomes OpenAI's `model` field.
 
@@ -1133,7 +1204,7 @@ different model binds a different provider instance); the mapping **MUST NOT** s
 let it override. (A value equal to the managed value is a redundant no-op.)
 
 **Declared-field realizations (§6 clause (b)).** The mapping also emits the declared `RuntimeConfig` fields under
-their wire names, each **managed while the caller sets it**. The scalar sampling fields (`temperature`, `top_p`,
+their wire names, each **managed while the mapping produces it**. The scalar sampling fields (`temperature`, `top_p`,
 `max_tokens`, `seed`, `frequency_penalty`, `presence_penalty`) are **non-additive**: a matching extras value of
 the same wire name is a redundant no-op, a **conflicting** one is **rejected pre-send** with
 `provider_invalid_request` (§7). The wire key **`stop`** (the realization of the declared `stop_sequences`,
@@ -1142,8 +1213,8 @@ it (declared value(s) first, de-duplicated first-occurrence-wins); an extras `st
 scalar-string form is coerced to a one-element list before the merge. A merged list exceeding OpenAI's
 four-sequence cap is **not** clamped client-side — the over-cap request is sent and the provider's rejection
 surfaces `provider_invalid_request` (the §8 fail-loud range posture). While `stop_sequences` is **absent** the
-mapping emits no `stop`, so an extras `stop` rides untouched — the escape hatch. The `stream` flag is covered in
-§8.1.6.
+mapping emits no `stop`, so an extras `stop` rides untouched — the escape hatch. `prompt_cache_options` is
+covered under *Prompt caching*, below, and the `stream` flag in §8.1.6.
 
 The §5 `tool_choice` parameter maps to OpenAI's `tool_choice` request-body field:
 
@@ -1174,6 +1245,65 @@ inbound responses (OpenAI does not produce them). This strip-on-send rule genera
 provider mapping that does not surface reasoning content; reasoning-block signatures are
 provider-bound (per §3.1.4) and are never forwarded to a provider that did not issue them.
 
+**Prompt caching.** `prompt_cache` (§6) realizes as the request-body object `prompt_cache_options`:
+
+| `prompt_cache` subfield | `prompt_cache_options` key |
+|---|---|
+| `automatic: true` | (not sent) |
+| `automatic: false` | `mode: "explicit"` |
+| `ttl: "short"` | `ttl: "30m"` |
+| `ttl: "long"` | (not sent) |
+
+The mapping sends `prompt_cache_options` only when the subfields produce at least one key, and then with
+only those keys. `automatic: true` asks for OpenAI's default, implicit caching, so it sends nothing, and a
+call that sets only it sends the same request as one with no `prompt_cache`. Under `mode: "explicit"`
+OpenAI caches only at the request's breakpoints, so a call with `automatic: false` and no markers is not
+cached. Chat Completions accepts only `"30m"` for the request-level `ttl`, while a breakpoint's `ttl`
+accepts `"12h"`, so the `long` class reaches the breakpoints only: a marker with no `ttl` of its own takes
+`"12h"` from the call (*Cache breakpoints*, below), and `{ttl: "long"}` alone sends no
+`prompt_cache_options`. OpenAI's automatic breakpoint keeps its 30-minute default.
+
+OpenAI documents `prompt_cache_options` and `prompt_cache_breakpoint` for `gpt-5.6` and later. The mapping
+sends what the caller asked for whatever the bound model: `mode: "explicit"`, `ttl: "30m"` and each
+breakpoint go to the server as written. A server that does not accept them, an older OpenAI model or an
+OpenAI-compatible server, may reject the request, which maps by §8.1.3. The mapping itself MUST NOT reject
+them (§6 *Prompt caching*). Of the `prompt_cache` settings, only `automatic: true` and `ttl: "long"` send
+nothing on the request, so only they are safe in a config shared with a server that rejects
+`prompt_cache_options`; a marker's breakpoint is sent whatever the server.
+
+`prompt_cache_options` is a **conditionally managed, non-additive** field (§6 *Managed-field collision*,
+clause (b)): while the mapping produces it, an extras `prompt_cache_options` equal to the produced object is
+a redundant no-op, and a **conflicting** one is **rejected pre-send** with `provider_invalid_request` (§7).
+While the mapping does not produce it, as when `prompt_cache` is absent or is `{automatic: true}`, an extras
+`prompt_cache_options` rides untouched. So do `prompt_cache_key` and the deprecated
+`prompt_cache_retention`; neither is managed.
+
+**Cache breakpoints.** A cache breakpoint marker (§3) realizes as `prompt_cache_breakpoint: {mode:
+"explicit", ttl?}` on an OpenAI content part. Its `ttl` is the vendor value of the breakpoint's lifetime
+class (§3 *Markers on one element*, §6 *Prompt caching*), `"30m"` for `short` and `"12h"` for `long`, and
+is absent when the breakpoint has no class. A marked text or image block's part (§8.1.1.1) carries it. The
+elements of a message that can carry it are its content parts; tool calls are not content parts.
+
+- A marked message whose `content` is a non-empty string goes out with its content as a one-element array,
+  `[{type: "text", text: <content>, prompt_cache_breakpoint: {...}}]`. This holds for every role:
+  `system`, `user`, `assistant` and `tool`. An unmarked message keeps the string form. Empty or absent
+  content adds no part.
+- A marked message whose `content` is a block sequence takes the breakpoint on its last content part after
+  the thinking strip above and the §3.1.7 drop.
+- A marked `assistant` message with tool calls and no content part, because its content is empty or absent
+  or the strip and the drop leave no text block, sends nothing for the marker (§3 *A marker that lands
+  nowhere*).
+- A marker on a `Tool` has no OpenAI wire form and sends nothing.
+
+When at least one breakpoint lands on an `assistant` message whose content is a block sequence, the message
+sends one text part per text block left after the strip and the drop, in order, each breakpoint on the part
+it lands on, in place of the joined string the role table describes. Joined, every breakpoint would land at
+the end of the whole text, past the point a marker on an earlier block names. When none lands, as when the
+only marker sits on a block the drop removes, the message goes out as it would unmarked.
+
+OpenAI writes at most four breakpoints per request and keeps the latest ones when given more. The mapping
+MUST send every breakpoint its markers make and MUST NOT reject a request for carrying more than four.
+
 **Wire-byte stability** (per §8 framing). The §8.1 mapping implementation applies the intra-impl
 wire-byte stability rule to its outputs. Specifically: tool definitions, `tool_choice` records,
 the messages list, and the `response_format.json_schema.schema` (per §8.1.5) all canonicalize
@@ -1184,7 +1314,8 @@ canonical form given the source block's fields.
 
 ##### 8.1.1.1 Content-block wire mapping
 
-Each spec content block maps to one OpenAI content-array entry:
+Each spec content block maps to one OpenAI content-array entry. A block that carries a cache breakpoint
+marker (§3) adds `prompt_cache_breakpoint` to its entry (§8.1.1 *Cache breakpoints*).
 
 | Spec block | OpenAI entry |
 |---|---|
@@ -1228,9 +1359,11 @@ A successful OpenAI response maps onto a §6 `Response` as follows:
   the cache) and `--enable-prompt-tokens-details` (surfaces the stats in the response) for this
   value to populate; servers configured without one or both report the cache field as absent or
   unpopulated.
-- `usage.cache_creation_tokens` — OpenAI's prompt-cache surface does not report a discrete
-  cache-creation count under the OpenAI-compatible wire shape; the field is left absent. (Mappings
-  that target providers exposing a cache-creation metric set the field per their §8.X mapping.)
+- `usage.cache_creation_tokens`: sourced from `usage.prompt_tokens_details.cache_write_tokens` when
+  present, with the same reported-zero and absent semantics as `cached_tokens`. `prompt_tokens` maps
+  unchanged, since OpenAI's count already includes cached and written tokens.
+- `usage.cache_creation_long_ttl_tokens`: left absent. Chat Completions usage does not split cache writes
+  by lifetime.
 - `raw` — the parsed JSON body of the OpenAI response, verbatim. Implementations MUST NOT redact,
   rewrite, or omit fields. Provider-specific extensions surface here unchanged (e.g.,
   `choices[0].logprobs`, vLLM's `prompt_logprobs`, LM Studio's runtime stats).
@@ -1318,6 +1451,15 @@ strategy:
 2. Issue the underlying request without `response_format`.
 3. Parse and validate the response content against `response_schema` per §6 `parsed`.
 4. On validation failure, raise `structured_output_invalid` per §7.
+
+**Marked system messages.** Step 1 leaves the choice between appending and extending to the
+implementation, with one exception on this mapping. When the caller marked a system message with a cache
+breakpoint (§3), the directive MUST go in a system message of its own, directly after the last system
+message the caller marked. So it never extends a marked system message or comes before one, and the prefix
+each marked system message caches is the one the caller built. The caller's messages keep their order and
+go out as they would without the fallback. With no marked system message, step 1's choice stands. The rule
+is this mapping's own: §8.2.5.1 has its own rule, and §8.3.5.1 follows this subsection's pattern without
+this rule, since §8.3 sends nothing for a marker.
 
 Fallback behavior is implementation-defined. Implementations MUST document whether `complete()`
 with `response_schema` uses native `response_format` or prompt-augmentation, and SHOULD expose
@@ -1409,8 +1551,9 @@ emit reasoning content blocks that are round-trip-load-bearing for multi-turn co
 
 **System extraction.** Spec messages with `role: "system"` are removed from the message list and
 their text content is concatenated into Anthropic's top-level `system` request field
-(joined with `\n\n` when more than one system message is present, preserving order). The
-`messages` array sent to Anthropic contains only `user` and `assistant` entries.
+(joined with `\n\n` when more than one system message is present, preserving order). When a system
+message carries a cache breakpoint marker, `system` goes out as an array of text blocks instead (*Cache
+breakpoints*, below). The `messages` array sent to Anthropic contains only `user` and `assistant` entries.
 Implementations MUST reject (`provider_invalid_request`) any system message containing non-text
 content.
 
@@ -1455,20 +1598,22 @@ request body:
   API has no `seed` parameter and no penalty parameters). If supplied
   (non-`null`), implementations MUST raise `provider_invalid_request` at pre-send validation
   identifying the unsupported field. Quiet drop is forbidden.
+- `prompt_cache`: `automatic: true` realizes as the top-level `cache_control` field (*Prompt caching*,
+  below).
 
 The bound model identifier becomes Anthropic's `model` field. Undeclared `RuntimeConfig` fields
 appear at the request-body root per §6's extras-pass-through contract; the mapping does NOT
 validate, rename, or transform them.
 
 **Declared-field realizations (§6 clause (b)).** The declared fields above are emitted under their Anthropic
-wire names, each **managed while the caller sets it**. `stop_sequences` (no rename) is **list-shaped / additive**:
+wire names, each **managed while the mapping produces it**. `stop_sequences` (no rename) is **list-shaped / additive**:
 while set, an extras `stop_sequences` **merges** with the declared value(s) (declared first, de-duplicated
 first-occurrence-wins); Anthropic's `stop_sequences` is array-only, so there is no scalar-string coercion. The
 scalar fields `temperature`, `top_p`, and `max_tokens` are **non-additive**: a matching extras value of
 the same name is a redundant no-op, a **conflicting** one is **rejected pre-send** `provider_invalid_request`.
-While a declared field is **absent** the mapping emits no such key and an extras key of that name rides untouched
-(`max_tokens`, required by this mapping, has no absent branch — an absent `max_tokens` is already rejected
-above). The Anthropic body `stream` field is the wire realization of the declared `stream` argument (§5),
+While the mapping emits no key for a declared field, as when the field is **absent**, an extras key of that name
+rides untouched (`max_tokens`, required by this mapping, has no absent branch — an absent `max_tokens` is already
+rejected above). The top-level `cache_control` is covered under *Prompt caching*, below. The Anthropic body `stream` field is the wire realization of the declared `stream` argument (§5),
 managed as §8.1.6 manages its own: the mapping sends `stream: true` for a `stream`-set call (§8.2.6) and no
 `stream` key otherwise. Because every call fixes a stream mode, the field is managed on every call. An extras
 `stream` matching the call's mode, `true` on a `stream`-set call or `false` on a call without it, is a redundant
@@ -1476,9 +1621,59 @@ no-op; a **conflicting** one, `false` on a `stream`-set call or `true` on a call
 pre-send** with `provider_invalid_request`. The mapping MUST NOT drop a conflicting value silently or let it
 override the mode the call fixed.
 
+**Prompt caching.** `prompt_cache.automatic: true` realizes as the top-level request field `cache_control:
+{type: "ephemeral", ttl?}`. Its `ttl` is the vendor value of `prompt_cache.ttl` by §6's table, `"5m"` for
+`short` and `"1h"` for `long`, and is absent when `prompt_cache.ttl` is. `automatic: false` and an absent
+`automatic` send no top-level `cache_control`; Anthropic does not cache automatically by default. A `ttl`
+with no `automatic: true` sends nothing at the top level and serves as the default lifetime class for
+markers (§3).
+
+The top-level `cache_control` is a **conditionally managed, non-additive** field, under the rule §8.1.1
+gives `prompt_cache_options`: while the mapping produces it, an extras `cache_control` equal to the produced
+object is a redundant no-op, and a **conflicting** one is **rejected pre-send** with
+`provider_invalid_request` (§7). While `automatic` is not `true`, an extras `cache_control` rides untouched.
+
+**Cache breakpoints.** A cache breakpoint marker (§3) realizes as `cache_control: {type: "ephemeral",
+ttl?}` on the wire element it marks. Its `ttl` is the vendor value of the breakpoint's lifetime class (§3
+*Markers on one element*, §6 *Prompt caching*), `"5m"` for `short` and `"1h"` for `long`, and is absent
+when the breakpoint has no class.
+
+| Marked element | Where `cache_control` goes |
+|---|---|
+| `Tool` | its `tools` entry |
+| text or image block | its content block (§8.2.1.1) |
+| `user` or `assistant` message | the last block of the message's wire content that can carry it (below) |
+| `tool` message | its `tool_result` block (§8.2.1.2) |
+| `system` message | its own block in the `system` array (below) |
+
+- **Marked `user` and `assistant` messages.** A message's wire content is its content blocks after the
+  §3.1.7 strip and drop, followed by one `tool_use` block per tool call (§8.2.1.1). A marked message whose
+  content is a non-empty string sends it as a text block (§8.2.1.1), so there is a block to mark. `cache_control` goes on the last block of the wire content, skipping thinking and
+  redacted-thinking blocks, which cannot carry it. So a marked assistant message with tool calls caches
+  through its last `tool_use` block, whatever its content holds. A marked message with no block left to
+  carry it, such as an assistant message holding only thinking blocks, sends nothing for the marker (§3 *A
+  marker that lands nowhere*).
+- **Marked `system` messages.** When any `system` message carries the marker, the `system` field goes out
+  as an array with one text block per system message, in order, in place of the string *System
+  extraction* describes. Each block holds that message's text, and the block of every system message but
+  the last ends with `\n\n`, so the blocks' texts concatenate to the string *System extraction* would
+  send. A block the prompt-augmentation fallback adds after them (§8.2.5.1) does not change this.
+  `cache_control` goes on the block of each marked message. With no marked system message, `system` keeps
+  the string form, so an unmarked request's wire bytes do not change. One block per message keeps each
+  breakpoint where the caller put it, where a single joined block would move it to the end of the last
+  system message.
+- **The breakpoint limit.** Anthropic accepts at most four breakpoints per request, and automatic caching
+  takes one of them. The mapping counts the `cache_control` entries it would send, plus one when it sends
+  the top-level field, and MUST reject a request whose count exceeds four before sending, with
+  `provider_invalid_request` (§7). The count is of entries, not markers: markers merged onto one element
+  count once, and a marker that lands nowhere counts zero. Anthropic's other limits stay with Anthropic and
+  map by §8.2.3, among them its rule that a longer-lived breakpoint precede a shorter one and its rule
+  that, with automatic caching, an explicit breakpoint on the last block carry the automatic one's `ttl`.
+
 **Wire-byte stability** (per §8 framing). The §8.2 mapping implementation applies the intra-impl
 wire-byte stability rule to its outputs. Specifically: `system` extraction concatenates with a
-stable separator (`\n\n` per §8.2.1) and preserves source order, so the result is byte-stable;
+stable separator (`\n\n` per §8.2.1) and preserves source order, so the result is byte-stable, and so is
+the array form a marked system message gives it;
 `tools[].input_schema` canonicalizes with sorted JSON object keys; `tool_use` and `tool_result`
 content blocks (per §8.2.1.1 / §8.2.1.2) serialize with sorted keys; the `tool_use.input` field
 (deserialized mapping per the §8.2.1.1 row) canonicalizes recursively.
@@ -1505,6 +1700,12 @@ Empty content blocks are spec-invalid and MUST be rejected at pre-send validatio
 as `{ "type": "thinking", "thinking": "", "signature": <signature> }`. An empty `TextBlock` that carries a
 signature (§3.1.1) comes from another provider's history, since Anthropic signs no text blocks, so this
 mapping strips it with its signature and drops it (§3.1.7) rather than rejecting it.
+
+A block that carries a cache breakpoint marker (§3) adds `cache_control` to its entry (§8.2.1 *Cache
+breakpoints*). A marked `user` or `assistant` message whose `content` is a non-empty string sends that
+string as a text block, `{"type": "text", "text": <content>}`, so there is a block to mark, and §8.2.1
+places the message's `cache_control`; an unmarked message's form does not change. Empty or absent content
+adds no block, since an empty unsigned text block is invalid (§3.1.1).
 
 ##### 8.2.1.2 `tool` role bidirectional translation
 
@@ -1567,19 +1768,20 @@ A successful Anthropic response maps onto a §6 `Response`:
   | `refusal` | `"content_filter"` (the refusal category, when present, is preserved in `Response.raw.stop_details`) |
   | (unknown) | `"error"` |
 
-- `usage` — `usage.prompt_tokens` ← `input_tokens`, `usage.completion_tokens` ← `output_tokens`,
-  `usage.total_tokens` ← the sum of those two (or `null` per §6's rules; a derived total whose addend is not reported — malformed or absent — is itself `null` per §7 *Malformed usage counter*, never the surviving addend). **Cache-token note:**
-  Anthropic does NOT support implicit prefix caching — `cache_creation_input_tokens` and
-  `cache_read_input_tokens` only fire when the caller explicitly annotates content with
-  Anthropic `cache_control` blocks, which is an explicit-cache surface out of scope for the §6
-  `usage.cached_tokens` / `usage.cache_creation_tokens` implicit-cache fields. The §8.2 mapping
-  leaves both implicit-cache fields absent. (The Anthropic explicit-cache reporting surface
-  remains visible to callers via `Response.raw.usage.cache_creation_input_tokens` /
-  `cache_read_input_tokens`; a future proposal that adds spec-level explicit-cache primitives
-  would map those values onto a dedicated explicit-cache surface, not onto the §6
-  implicit-cache fields.) Anthropic's own total-input accounting is
-  `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`; the spec
-  `usage.prompt_tokens` maps from `input_tokens` alone, matching the implicit-only semantics.
+- `usage`:
+  - `usage.prompt_tokens` ← `input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens`,
+    Anthropic's total input. A cache counter the response does not carry adds nothing. A counter that is
+    present but malformed makes `prompt_tokens`, and so `total_tokens`, not reported (§7 *Malformed usage
+    counter*).
+  - `usage.cached_tokens` ← `cache_read_input_tokens`, and `usage.cache_creation_tokens` ←
+    `cache_creation_input_tokens`, each when present; `0` is a reported zero.
+  - Anthropic types both cache counters as a number or `null`. A cache counter whose value is `null` is
+    treated as not carried: it adds nothing to `prompt_tokens` and leaves its §6 field absent.
+  - `usage.cache_creation_long_ttl_tokens` ← `cache_creation.ephemeral_1h_input_tokens` when present;
+    absent when it or the `cache_creation` object is absent or `null`.
+  - `usage.completion_tokens` ← `output_tokens`, and `usage.total_tokens` ← `prompt_tokens` +
+    `completion_tokens` (or `null` per §6's rules; a derived total whose addend is not reported, malformed or
+    absent, is itself `null` per §7 *Malformed usage counter*, never the surviving addend).
 - `raw` — the parsed JSON response body, verbatim. Anthropic-specific fields (response `id`,
   the `model` used, cache token counts, `stop_details`) surface here unchanged.
 
@@ -1673,6 +1875,16 @@ already supplies tools (the synthetic tool would override the caller's tool inte
 text response against `response_schema`, raise `structured_output_invalid` on failure. The
 caller's original `messages` MUST be left unchanged.
 
+The directive MUST NOT go into a block or message the caller marked with a cache breakpoint (§3). When the
+caller marked a system message, the directive MUST go in a text block of its own at the end of the
+`system` array (§8.2.1 *Cache breakpoints*), after the caller's blocks, with no `cache_control`, so it never
+goes into a caller's block or comes before a marked one. That block's text SHOULD begin with `\n\n`, the
+separator between the caller's blocks, so the directive does not run into the last system message's text.
+When the place the directive would otherwise go is inside a marked message, as when the last message is a
+marked `user` message, it MUST go in `system`, which every request can carry. The elements the caller
+marked then go out as they would without the fallback, and the prefix a marked system message caches is
+the one the caller built. §8.1.5.1 has a rule of its own for §8.1.
+
 #### 8.2.6 Streaming
 
 When `complete()` is called with `stream` set (§5), the Anthropic mapping sends `"stream": true` (§8.2.1)
@@ -1714,7 +1926,11 @@ and consumes the server-sent event stream. Each event has an SSE `event:` name a
 - Each `message_delta` replaces the message's value for every key in its `delta`, among them
   `stop_reason`, `stop_sequence` and `stop_details`, and for every other top-level field the event carries
   besides `type`, `delta` and `usage`. Its `usage` counts are cumulative, so each key it carries replaces
-  the same key in the message's `usage`.
+  the same key in the message's `usage`. A counter whose value is `null` is not carried and replaces
+  nothing: Anthropic types `message_delta`'s `input_tokens` and both cache counters as nullable, and a
+  `null` there would otherwise leave `prompt_tokens`, and so `total_tokens`, not reported.
+  `message_delta` usage carries no `cache_creation` object, so the merged usage keeps the one
+  `message_start` sent.
 - `message_stop` ends the stream.
 - `ping` events are ignored. An event type the mapping does not recognize is ignored too, as Anthropic's
   streaming documentation instructs.
@@ -1819,7 +2035,8 @@ as an extras-container key) and is documented here so implementations
 recognize it rather than treating it as invalid.
 
 **RuntimeConfig field mapping.** The §6 `RuntimeConfig` declared
-fields map to `generationConfig`:
+fields map to `generationConfig`, except `prompt_cache` (*Prompt
+caching*, below):
 
 - `temperature` → `generationConfig.temperature`
 - `top_p` → `generationConfig.topP`
@@ -1832,12 +2049,12 @@ fields map to `generationConfig`:
 `max_tokens` is optional for Gemini (server default applies when
 absent) — unlike Anthropic, no required-field validation.
 
-All seven §6 declared `RuntimeConfig` fields map to `generationConfig`:
+All seven declared fields above map to `generationConfig`:
 Gemini's `GenerationConfig` carries `seed`, `frequencyPenalty`, and
 `presencePenalty` alongside `temperature` / `topP` / `maxOutputTokens` /
 `stopSequences`. So, like the §8.1 OpenAI mapping (and unlike §8.2
 Anthropic, which lacks the penalties), the Gemini mapping has no
-unsupported-sampling-field rejections — every declared field has a
+unsupported-sampling-field rejections — each of the seven has a
 direct `generationConfig` target. Out-of-range values (e.g.,
 `frequencyPenalty` / `presencePenalty` outside Gemini's documented
 bounds) are surfaced by Gemini per §8.3.3, not pre-validated by the
@@ -1846,6 +2063,15 @@ mapping.
 Gemini's `topK` is not a §6 declared field; callers needing it
 supply it via the extras-pass-through path, which the §8.3
 mapping places under `generationConfig`.
+
+**Prompt caching.** Gemini caches implicitly on its 2.5 and later
+models and has no request field to turn that on or off or give it a
+lifetime. The mapping sends nothing for `prompt_cache` (§6) and
+nothing for a cache breakpoint marker (§3), so a request carrying
+either goes out as the same request without them. A malformed one is
+still rejected before sending (§3, §6). Gemini's explicit cache, a
+`cachedContents` resource the caller creates and then references, is
+out of scope (§10).
 
 The bound model identifier becomes the `{model}` path segment in
 the request URL (not a body field).
@@ -1859,7 +2085,7 @@ does NOT validate, rename, or transform undeclared keys.
 
 **Declared-field realizations (§6 clause (b)).** The seven declared
 fields are emitted under their `generationConfig` wire names, each
-**managed while the caller sets it**; because undeclared extras are
+**managed while the mapping produces it**; because undeclared extras are
 also placed under `generationConfig` (above), the colliding extras key
 is the **camelCase** wire name there (`stopSequences`, `temperature`,
 `topP`, `maxOutputTokens`, `seed`, `frequencyPenalty`,
@@ -1875,8 +2101,10 @@ sampling fields (`temperature`, `topP`, `maxOutputTokens`, `seed`,
 `frequencyPenalty`, `presencePenalty`) are **non-additive**: a matching
 extras value of the same wire name is a redundant no-op, a
 **conflicting** one is **rejected pre-send** `provider_invalid_request`.
-While a declared field is **absent** the mapping emits no such key and
-an extras key of that name rides untouched. The mapping realizes **no**
+While the mapping emits no key for a declared field, as when the field
+is **absent**, an extras key of that name rides untouched. The mapping
+realizes no wire field for `prompt_cache`, so it manages none for it,
+and it realizes **no**
 wire `stream` field: unlike Anthropic, Gemini selects streaming by a
 distinct **endpoint** (`streamGenerateContent`, §8.3.6), not a
 request-body flag, so `stream` is not a Gemini body field. An extras `stream` is therefore a
@@ -2025,15 +2253,13 @@ A successful Gemini response maps onto a §6 `Response`:
 - `usage` — built from `usageMetadata`:
   `usage.prompt_tokens` ← `promptTokenCount`,
   `usage.completion_tokens` ← `candidatesTokenCount`,
-  `usage.total_tokens` ← `totalTokenCount`. The §6 implicit-cache
-  fields map from Gemini's `usageMetadata`:
+  `usage.total_tokens` ← `totalTokenCount`. The §6 cache fields map
+  from Gemini's `usageMetadata`:
   `usage.cached_tokens` ← `cachedContentTokenCount` when present
   (Gemini 2.5+ surfaces this for implicit cache hits and for
-  explicit-cache reads alike); `usage.cache_creation_tokens` is
-  left absent because Gemini does not report a discrete
-  cache-creation count under its implicit-cache surface (explicit
-  caches are created out-of-band via the `cachedContents` API,
-  out of scope for the §6 implicit-cache fields). Other
+  explicit-cache reads alike); `usage.cache_creation_tokens` and
+  `usage.cache_creation_long_ttl_tokens` are left absent because
+  Gemini's `usageMetadata` reports no cache-write count. Other
   Gemini-specific subfields (`toolUsePromptTokenCount`,
   `thoughtsTokenCount`, the `*TokensDetails` modality breakdowns)
   surface in `Response.raw.usageMetadata` unchanged and are NOT
@@ -2127,7 +2353,10 @@ Gemini model versions predating native JSON-Schema-constrained
 decoding fall back to prompt-augmentation per §8.1.5.1's pattern
 (append a schema directive to `systemInstruction` or the message
 list, parse the text response, validate, raise
-`structured_output_invalid` on failure). Implementations MUST
+`structured_output_invalid` on failure). A cache breakpoint marker
+does not change the request this fallback sends: §8.3 sends nothing
+for a marker, and the placement rule §8.1.5.1 adds for a marked
+system message is §8.1's own. Implementations MUST
 document which path a given call uses. The path a call took is reported
 on the typed LLM event as `structured_output_path` (graph-engine §6), so a
 caller or observer can inspect it per call.
@@ -2231,6 +2460,11 @@ Not covered by this specification; deferred to follow-on capabilities or proposa
 - **Retry and rate-limit policy** — pipeline-utilities concern.
 - **Prompt template rendering** — prompt-management capability (charter §4.5).
 - **Embeddings** — separate API surface; separate capability if/when needed.
+- **Other prompt-caching surfaces**: Gemini's explicit cache (`cachedContents`), a resource created and
+  deleted outside `complete()`; OpenAI's Responses API and its `prompt_cache_options.prewarm`; Anthropic on
+  Amazon Bedrock, which rejects the top-level `cache_control`; a portable form of OpenAI's
+  `prompt_cache_key`, which rides as an extras key; and cache markers in prompt management, such as a
+  template marking its own breakpoints.
 
 ## History
 
@@ -2257,3 +2491,4 @@ Not covered by this specification; deferred to follow-on capabilities or proposa
 - §7.1's guidance against inline retry and §8.1.1's note on the extras pass-through use plain words in place of Python's `try/except` and keyword-argument syntax. No behavior change; spec v0.120.1 (clarification, no proposal)
 - §5 to §10 use language-neutral notation. Python's `None`, `True` and `False` become `null`, `true` and `false`, and keyword arguments are written `name: value`. §5's `complete()` signature marks optional parameters with `?`, its parameter list states the `null` default of `tools` and `config`, and "keyword-only" becomes "passed by name". §8's canonicalization example says object keys are serialized in sorted order in place of quoting Python's `json.dumps`. No behavior change; spec v0.120.2 (clarification, no proposal)
 - §8.2.6 and §8.3.6 add Anthropic and Gemini streaming: each mapping rebuilds its vendor's atomic response from the stream (Anthropic's typed server-sent events; Gemini's `streamGenerateContent?alt=sse` chunks, with the last `usageMetadata` taken whole) and maps it by its existing response mapping, and §5's provider-support sentence names all three mappings. §3 allows an empty-string response content for a `"content_filter"`, `"length"` or `"error"` finish reason, in a `Response` only. §3.1.1 and §3.1.4 allow an empty text or thinking block when it carries a `signature`, which is kept and sent back; §3.1.7 drops an empty block whose foreign signature is stripped, and rejects a message the strip leaves empty with `provider_invalid_request`; the §8.1.1 and §8.2.1 request rows apply that drop to an empty signed block from another provider's history. §8.2.1 makes the body `stream` field always managed, sending `stream: true` for a `stream`-set call, and §8.3.1 notes that Gemini has no body `stream` field. §8.2.2 and §8.3.2 leave a block or part of a type the mapping does not model out of the message and keep it in `raw`, and drop an empty unsigned text block or part; §8.2.2's `pause_turn` row allows passing the response back only when its content held no unmodeled entries. §8.3.2 adds a blocked prompt (`promptFeedback.blockReason`, no candidates) as an empty `"content_filter"` response, and maps a signed thought part to a signed `ThinkingBlock`, which §8.3.1.1 sends back. §6 emits no token event for an empty delta; its *Tool calls* bullet raises `provider_invalid_response` for unparseable streamed arguments outside `finish_reason: "error"`, and its `finish_reason: "error"` description says an in-stream error event raises its §7 category rather than returning an `"error"` response; §3.1.5's strip raises no error unless it leaves the message empty (§3.1.7). §6 also gives its structural identity an exception for Gemini signed parts, and reads usage from each mapping's terminal usage. §8.3.3 gains a precedence: a 400 or 403 error that matches the content-part row maps to `provider_unsupported_content_block`, then the code and status rows decide, with `provider_unavailable` as the fallback. §7.1 does not re-ask a structured-output failure whose `output_content` is empty. §10 drops the deferral of per-vendor streaming by [proposal 0128](../../proposals/0128-llm-provider-anthropic-gemini-streaming.md)
+- §3 adds a `cache_breakpoint` marker on a message, and §3.1.1, §3.1.2 and §4 on a text block, an image block and a `Tool`: a message marker lands on the last element the mapping sends for the message that can carry it, markers on one element make one breakpoint carrying the longest lifetime class, a marker with nowhere to land sends nothing, and a malformed `ttl` is rejected before sending. §6 adds the declared `RuntimeConfig.prompt_cache` field, `{automatic?, ttl?}`, with two portable lifetime classes, `short` and `long`; a mapping that cannot honor it never rejects it, and a malformed one is rejected before sending. §6's `usage.prompt_tokens` counts every input token, cached and written included, and the new `usage.cache_creation_long_ttl_tokens` counts writes made with the `long` class. §6 *Managed-field collision* manages a clause (b) field only while the mapping produces it, and the realization paragraphs of §8.1.1, §8.2.1 and §8.3.1 say so. §7 extends the derived-value rule to a derived `prompt_tokens`. §8.1.1 sends `prompt_cache` as `prompt_cache_options` and a marker as `prompt_cache_breakpoint` on a content part, sends a marked string-content message as one part, and joins an `assistant` message's text blocks with no separator unless a breakpoint lands on it; §8.1.2 maps `cache_write_tokens` to `cache_creation_tokens`. §8.2.1 sends `automatic: true` as the top-level `cache_control` and a marker as `cache_control` on its element, sends `system` as one block per system message when one is marked, and rejects more than four breakpoints; §8.2.2 counts cache reads and writes in `prompt_tokens` and maps them to the cache fields, and §8.2.6's merge skips a `null` counter. §8.1.5.1 and §8.2.5.1 fix where the prompt-augmentation directive goes when the caller marked something it would touch. §8.3 sends nothing for either setting, and §10 lists the prompt-caching surfaces left out, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)

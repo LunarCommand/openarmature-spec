@@ -431,7 +431,7 @@ These directives appear under `nodes.<node_name>:` and define what the node does
   response content in `<state_field>`. Used by the observability LLM-span fixtures. Exercises
   observability §5.5 (LLM provider span).
 
-  The call **MAY** also carry four keys, defined here in general; where a per-directory harness note
+  The call **MAY** also carry five keys, defined here in general; where a per-directory harness note
   differs, this section governs (§5 *Definition homes*):
 
   - **`model: <string>`**: the model identifier the call's provider is bound to, which the typed LLM
@@ -443,6 +443,8 @@ These directives appear under `nodes.<node_name>:` and define what the node does
   - **`retry: <retry config>`**: the call-level retry configuration the call passes (llm-provider §7.1),
     taking the same mapping as §5.11's `call.retry`, including its `per_attempt_override` and `reask`
     fields.
+  - **`tools: [<Tool>]`**: the tool list the call passes to `complete()` (llm-provider §4), each entry
+    written as its §4 fields.
 
   Two **synthesis primitives** may stand in for literal content inside a `messages:` entry, so a fixture can
   induce an oversized or shaped payload without carrying one inline:
@@ -762,13 +764,16 @@ or beside `expected:`.
 
 - **Case-level observability harness keys** — per-directory extensions (per §3.2) appearing at the case
   top level (siblings of `nodes:` / `expected:`, not under `observers:`): `mock_llm: [{status: <int>,
-  body: {...}}, ...]` supplies the canned OpenAI-compatible chat-completion responses (llm-provider §8
-  wire shape) the mock provider returns to successive wire requests (paired with `calls_llm` /
-  `calls_llm_from_wrapper`). `mock_llm` also accepts a mapping form, `{capabilities: {...}, responses:
-  [{status, body}, ...]}`, mirroring `mock_provider` (§5.11); the list form is shorthand for a mapping with
-  only `responses`. Since the mock presents an OpenAI-compatible provider, `capabilities` takes
-  `supports_native_response_format` with §5.11's meaning, so a fixture can force the structured-output
-  fallback; an absent flag means the capability is present. Under call-level retry (llm-provider §7.1)
+  body: {...}}, ...]` supplies the canned chat-completion responses (llm-provider §8 wire shape) the mock
+  provider returns to successive wire requests (paired with `calls_llm` /
+  `calls_llm_from_wrapper`). `mock_llm` also accepts a mapping form, `{mapping: ..., capabilities: {...},
+  responses: [{status, body}, ...]}`, mirroring `mock_provider` (§5.11); the list form is shorthand for a
+  mapping with only `responses`. **`mapping: openai | anthropic`** is the llm-provider §8 wire mapping the
+  mock presents. Its `responses` carry that mapping's real response shapes, and `calls_llm` binds a
+  provider using that mapping. Absent, it is `openai`, an OpenAI-compatible provider. Under `openai`,
+  `capabilities` takes `supports_native_response_format` with §5.11's meaning, so a fixture can force the
+  structured-output fallback; an absent flag means the capability is present. A fixture under `anthropic`
+  does not set `capabilities`. Under call-level retry (llm-provider §7.1)
   each wire attempt takes the next entry, as `mock_provider.responses` does (§5.11). A **non-2xx**
   `mock_llm` entry MAY carry a
   **`raises: {error_type, message | message_repeat}`** sub-directive, the LLM-side counterpart of §5.15's
@@ -852,8 +857,8 @@ graph-engine §6 **typed event families** via a dedicated collector:
   some retained event of `event_type` matches. Without `fields` it asserts only that an event of the type
   exists. `fields` matches by named keys and the §8.4 null rule, each value per the §5.10 *Value matchers*
   vocabulary. **`fields_absent_keys`**, beside `fields`, lists event fields that MUST be absent, and inside
-  `fields`, `<field>_absent_keys` does the same one level down. An event's `request_params` and
-  `request_extras` are exact positions.
+  `fields`, `<field>_absent_keys` does the same one level down. An event's `request_params`,
+  `request_extras` and `prompt_cache` are exact positions.
 - **`contains_event_of_type: <EventType>`** and **`contains_exactly_one_event_of_type: <EventType>`**:
   presence, or exactly one, with no field match.
 - **`event_count: {event_type: <T>, count: <N>}`** and **`event_counts: [{event_type: <T>, count: <N>}, ...]`**:
@@ -1407,8 +1412,8 @@ llm-provider mock, each meaning the capability is present when absent:
   carrying an image block fails with `provider_unsupported_content_block` (llm-provider §7), raised before
   sending or mapped from the provider's rejection.
 
-llm-provider fixtures 026, 027 and 072 use the first, 040, 041, 050, 051 and 085 the second, and 016, 035,
-039 and 049 the third.
+llm-provider fixtures 026, 027, 072 and 118 use the first, 040, 041, 050, 051, 085 and 109 the second, and
+016, 035, 039 and 049 the third.
 
 **Call configuration.** Beyond the pipeline-utilities §6.1 four-field record, the `call.retry`
 mapping accepts the two llm-provider adaptive fields (llm-provider §7.1):
@@ -1691,6 +1696,34 @@ name and description are the implementation's to choose.
 - **Exclusivity.** Writing both forms at one position, on a case or on one `calls[]` entry, is
   `fixture_schema_invalid`.
 
+**`expected_wire_request_at: {<path>: <value>, ...}`** asserts single elements of a request body. A spec rule
+can fix one element of a list while leaving the rest of the list to the implementation, as llm-provider
+§8.1.5.1 and §8.2.5.1 fix the elements a caller marked with a cache breakpoint but not the prompt-augmentation
+directive's text. Lists compare complete and in order, even inside an includes body, so this form is the one
+that reaches such an element.
+
+- **Position and count.** It sits where `expected_wire_request` does, and asserts that exactly one request was
+  sent.
+- **Paths.** Each key is a path into the request body: a top-level member name, then any number of steps.
+  `.name` reads the member `name` of an object, and `[i]` reads the element at zero-based index `i` of an
+  array, `i` a non-negative integer, as in `system[0]` or `messages[1].content[0]`. A step applied to any
+  other kind of value finds nothing. A member name holding `.`, `[` or `]` cannot be addressed. A path does
+  not enter a JSON-encoded string; the decoding rule applies to the value it reaches. A key that is not a path
+  by these steps, such as `messages[-1]` or an empty key, is `fixture_schema_invalid` (§9).
+- **Matching.** The element at each path **MUST** exist and **MUST** equal the written value exactly (§8.4).
+  Elements no path reaches are not asserted.
+- **Shared rules.** It takes the exact form's Gemini `model` rule, decoding rule and repeated-member rule, as
+  `expected_wire_request_includes` does.
+- **Combining.** Beside `expected_wire_request` it is `fixture_schema_invalid`, since the exact body already
+  fixes every element. The other directives of this section may sit beside it.
+- **Writing it.** `[` is a YAML flow indicator, so a fixture writes the mapping in block style or quotes each
+  path:
+
+  ```yaml
+  expected_wire_request_at:
+    system[0]: {type: text, text: "You are terse.", cache_control: {type: ephemeral}}
+  ```
+
 **`expected_wire_request_absent_keys: [<key>, ...]`** sits where `expected_wire_request` does. It is a parameter
 list of top-level member names, none of which may appear in any request the case or call sent. Beside an exact
 body it restates absences, which is harmless.
@@ -1700,8 +1733,8 @@ request **MUST** carry each named header exactly once, with the written value, a
 case-insensitively. Primary use: `Authorization: "Bearer <api_key>"` from the provider block's `api_key`.
 
 **`expected_wire_request_count: <int>`** is the number of requests sent, and `0` asserts that none was. When
-`expected_wire_request` or `expected_wire_request_includes` is also written, the count **MUST** agree with it;
-a mismatch is `fixture_schema_invalid`.
+`expected_wire_request`, `expected_wire_request_includes` or `expected_wire_request_at` is also written, the
+count **MUST** agree with it; a mismatch is `fixture_schema_invalid`.
 
 **`expected_wire_url: <url>`** is the full resolved URL of every request, compared as an exact string.
 Under `mapping: gemini` it compares the path and query instead, without the scheme and host, which the
@@ -2044,15 +2077,17 @@ the step or attempt index. `expected_compile_warning` is declared a set.
   **MUST** be absent, and nested values compare exactly at every depth. The exact positions are:
   - **Whole-state positions:** `final_state` and the other state snapshots (§5.8). The state is declared by
     the case, so a key outside its schema is a defect.
-  - **Values copied from the case's own inputs:** an event's `request_params` and `request_extras`, a
-    `RuntimeConfig` or sampling `extras` mapping, a tool call's `arguments`, a response's `parsed` value,
-    `descriptor.metadata`, an appended message written `{role, content}`, `attribute_parses_as_object`, a
+  - **Values copied from the case's own inputs:** an event's `request_params`, `request_extras` and
+    `prompt_cache`, a `RuntimeConfig` or sampling `extras` mapping, a tool call's `arguments`, a response's
+    `parsed` value, `descriptor.metadata`, an appended message written `{role, content}`,
+    `attribute_parses_as_object`, a
     Langfuse trace's `input` and `output`, `raw`, the provider's response body verbatim, and every wire copy
     of a value the capability specs send verbatim from the case's inputs. Among them are the copies of a
     `response_schema` (`response_format.json_schema.schema`, `output_config.format.schema`, a synthetic
     tool's `input_schema`, `responseJsonSchema`) and of a caller tool's parameter schema. These stay exact
     wherever they appear, inside an `expected_wire_request_includes` body too.
-  - **Wire request bodies** asserted with `expected_wire_request` (§5.16). For unchanged inputs the spec keeps
+  - **Wire request bodies** asserted with `expected_wire_request`, and the elements `expected_wire_request_at`
+    reaches (§5.16). For unchanged inputs the spec keeps
     the wire shape fixed, so a new optional wire field never reaches an existing fixture. Where the spec
     leaves part of a body to the implementation, `expected_wire_request_includes` matches by named keys
     instead.
@@ -2262,3 +2297,4 @@ rule rather than an independent sanction: both are homes in the recognized vocab
 - §5.1's `augment_metadata` and §5.2's factory-reducer entries describe their calls without Python's `**kwargs` notation. No behavior change; spec v0.120.1 (clarification, no proposal)
 - §5.1, §5.5, §6.2, §6.5 and §6.8 use language-neutral notation. Python's `None` and `True` become `null` and `true`, and keyword arguments are written `name: value`. No behavior change; spec v0.120.2 (clarification, no proposal)
 - §5.16's `expected_wire_url` compares the path and query under `mapping: gemini`, without the scheme, the host or a `key` query parameter; §5.11's list of fixtures using the mock capability flags adds 085 and 049 by [proposal 0128](../../proposals/0128-llm-provider-anthropic-gemini-streaming.md)
+- §5.1's `calls_llm` defines `tools`, the tool list the call passes, written as llm-provider §4 fields. §5.5's `mock_llm` mapping form takes `mapping: openai | anthropic`, so an observability fixture can drive the Anthropic wire, and an event's `prompt_cache` is an exact position. §5.11's list of fixtures using the mock capability flags adds 118 and 109. §5.16 adds `expected_wire_request_at`, which asserts single elements of a request body by path, and its count rule names it. §8.4's exact positions add an event's `prompt_cache` and the elements `expected_wire_request_at` reaches, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
