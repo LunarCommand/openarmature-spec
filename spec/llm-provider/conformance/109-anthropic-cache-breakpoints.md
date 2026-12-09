@@ -49,27 +49,36 @@ directive stays out of every element the caller marked.
 12. `merged_short_and_no_class_gives_5m`: with no `prompt_cache`, a `short` marker merged with a marker that
     has no class gives `ttl: "5m"`.
 13. `merged_no_class_markers_give_no_ttl`: two markers with no class give `{type: "ephemeral"}` alone.
-14. `first_of_two_system_messages_marked_sends_two_blocks`: `system` is two text blocks, the first
+14. `merged_no_class_and_short_with_call_long_gives_1h`: on a call with `prompt_cache: {ttl: "long"}`, a
+    message marked with no `ttl` takes the call's class, so merged with its last block's `short` marker it
+    gives `ttl: "1h"`.
+15. `first_of_two_system_messages_marked_sends_two_blocks`: `system` is two text blocks, the first
     `"You are terse.\n\n"` with `cache_control` and the second `"Today is Monday."` alone.
-15. `no_marked_system_message_keeps_system_string`: with only a `user` message marked, `system` is the joined
+16. `no_marked_system_message_keeps_system_string`: with only a `user` message marked, `system` is the joined
     string.
-16. `null_system_marker_keeps_system_string`: a system message whose `cache_breakpoint` is `null` leaves
+17. `null_system_marker_keeps_system_string`: a system message whose `cache_breakpoint` is `null` leaves
     `system` a string.
-17. `prompt_augmentation_marked_system_message`: on the fallback, `system[0]` is exactly the marked block,
-    text and `cache_control`, and `messages` is exactly the caller's list.
-18. `prompt_augmentation_marked_user_message`: on the fallback, the only message is a marked string-content
-    `user` message, and `messages` is exactly that message as a one-block array carrying `cache_control`.
+18. `prompt_augmentation_marked_system_message`: on the fallback, `system[0]` is exactly the marked block,
+    text and `cache_control`, `system[1]` is a text block, and `messages` is exactly the caller's list.
+19. `prompt_augmentation_marked_then_unmarked_system_message`: on the fallback, with a marked system message,
+    an unmarked one and a `user` message, `system[0]` is exactly the marked block, `"You are terse.\n\n"`
+    with `cache_control`, `system[1]` is exactly the unmarked block, and `messages` is exactly the caller's
+    list, so the directive went after the caller's blocks.
+20. `prompt_augmentation_marked_user_message`: on the fallback, the only message is a marked string-content
+    `user` message, and `messages[0]` is exactly that message as a one-block array carrying `cache_control`.
 
-No case carries more than four markers, so the breakpoint limit never applies. Cases 17 and 18 run for every
+No case carries more than four markers, so the breakpoint limit never applies. Cases 18 to 20 run for every
 adapter. The mock's capability metadata says the model lacks native structured output, and the call passes
 its own tool, so tool coercion is unavailable. Each asserts that the request carries no `output_config` and no
-`tool_choice`, so neither the native path nor coercion ran. Neither asserts the directive's text, which is the
-implementation's own; `expected_wire_request_at` reaches only the elements named above.
+`tool_choice`, so neither the native path nor coercion ran. None asserts the directive's text, which is the
+implementation's own; `expected_wire_request_at` reaches only the elements named above. Case 20 does not
+assert where the directive went: a separate message after the marked one leaves the marked prefix intact,
+which §8.2.5.1 allows.
 
 **What passes:**
 
-- Cases 1 to 16 send exactly the request bodies written.
-- Cases 17 and 18 send the elements written at their paths, carry no `output_config` or `tool_choice`, and
+- Cases 1 to 17 send exactly the request bodies written.
+- Cases 18 to 20 send the elements written at their paths, carry no `output_config` or `tool_choice`, and
   return `parsed: {value: 42}`.
 
 **What fails:**
@@ -78,12 +87,13 @@ implementation's own; `expected_wire_request_at` reaches only the elements named
   message with tool calls, on the first of two `tool_use` blocks, or on the signed empty block.
 - A text block sent for empty `assistant` content, or the signed empty block sent at all.
 - A marked string-content message sent as a string, or an unmarked one sent as an array.
-- A marker without a `ttl` that ignores the call's `prompt_cache.ttl`, or a marker's own `ttl` overridden by
-  the call's.
+- A marker without a `ttl` that ignores the call's `prompt_cache.ttl`, a marker's own `ttl` overridden by the
+  call's, or a merge that compares the markers' own `ttl`s before giving a marker the call's class.
 - Two `cache_control` entries for markers on one element, or a merged breakpoint that takes the shorter
   class, the block's class alone, or a class when no marker has one.
 - `system` sent as one joined block when a system message is marked, block texts without the `"\n\n"`
   separator, `system` sent as an array when no system message is marked, or a `null` marker treated as a
   marker.
-- On the fallback, the directive placed inside the marked system block or before it, added to the message
-  list, or put inside the marked `user` message.
+- On the fallback, the directive placed inside the marked system block, before it or between the caller's
+  system blocks, added to the message list when a system message is marked, or put inside the marked `user`
+  message.

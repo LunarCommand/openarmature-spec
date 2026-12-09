@@ -32,7 +32,7 @@ cases:
       under the same name; the caller's extras `temperature` — an UNDECLARED
       key of that wire name — collides with it at the request-body root, and
       0.2 CONFLICTS with the declared 0.7. Per §6 clause (b) (temperature is a
-      managed declared-field realization while the caller sets it) on the
+      managed declared-field realization while the mapping produces it) on the
       reject arm, the mapping MUST raise provider_invalid_request at pre-send
       validation and MUST NOT issue any request: honoring 0.2 would silently
       override the caller's declared 0.7. The mapping MUST NOT silently drop

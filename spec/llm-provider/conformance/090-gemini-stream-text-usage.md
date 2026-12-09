@@ -13,7 +13,8 @@ carried, whole. It does not sum the counts and does not merge counters from diff
   other fields taking the last value, and `raw` as the merged response.
 - llm-provider §8.3.6 *Token events* and §6 *Empty deltas*: no event for an empty text part.
 - graph-engine §6: `chunk_index` counts emitted events with no gaps.
-- llm-provider §8.3.2: the response mapping, including `cached_tokens` from `cachedContentTokenCount`.
+- llm-provider §8.3.2: the response mapping, including `cached_tokens` from `cachedContentTokenCount`, and
+  `cache_creation_tokens` and `cache_creation_long_ttl_tokens` left absent.
 - conformance-adapter §5.16: `expected_wire_url` under `mapping: gemini`.
 
 **The stream:** four chunks. The first carries `"Hello"` and a `usageMetadata` with

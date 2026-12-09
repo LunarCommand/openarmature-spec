@@ -11,6 +11,10 @@
 # `automatic: true`, the field is not managed and an extras `cache_control`
 # rides to the request-body root untouched.
 #
+# An extras `cache_control` is not counted toward §8.2.1's four-breakpoint
+# limit: the mapping counts its marker entries, plus one only when
+# `prompt_cache.automatic` is true, and does not interpret an extras value.
+#
 # Every sent body is exact (conformance-adapter §8.4), so a `cache_control`
 # that is sent twice, altered or dropped fails. The pre-send-reject
 # convention is defined in fixture 001's header, and `config.extras` in
@@ -135,5 +139,63 @@ cases:
       responses:
         - status: 200
           body: {type: message, id: msg_116e, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 3, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: extras_cache_control_not_counted_toward_limit
+    description: |
+      No prompt_cache, an extras cache_control, and four markers that land:
+      on the Tool, the system message and two user messages. The mapping
+      counts only the four marker entries, since it does not interpret an
+      extras value, so the request is sent with the extras value as written
+      beside the four entries. Anthropic decides what it does with the
+      request.
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You answer policy questions.", cache_breakpoint: {}}
+        - {role: user, content: "Here is the policy text.", cache_breakpoint: {}}
+        - {role: assistant, content: "Ready."}
+        - {role: user, content: "What does section 4 say?", cache_breakpoint: {}}
+      tools:
+        - name: lookup_policy
+          description: "Look up a policy section."
+          parameters:
+            type: object
+            properties:
+              section: {type: string}
+            required: [section]
+          cache_breakpoint: {}
+      config:
+        max_tokens: 64
+        extras:
+          cache_control: {type: ephemeral}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      cache_control: {type: ephemeral}
+      system:
+        - {type: text, text: "You answer policy questions.", cache_control: {type: ephemeral}}
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Here is the policy text.", cache_control: {type: ephemeral}}
+        - {role: assistant, content: "Ready."}
+        - role: user
+          content:
+            - {type: text, text: "What does section 4 say?", cache_control: {type: ephemeral}}
+      tools:
+        - name: lookup_policy
+          description: "Look up a policy section."
+          input_schema:
+            type: object
+            properties:
+              section: {type: string}
+            required: [section]
+          cache_control: {type: ephemeral}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_116f, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 40, output_tokens: 1}}
     expected:
       response: {finish_reason: stop}

@@ -246,6 +246,43 @@ cases:
           cache_creation_tokens: 500
         usage_absent_keys: [cache_creation_long_ttl_tokens]
 
+  - name: cache_creation_without_1h_count_long_ttl_absent
+    description: |
+      Both cache counters, and a cache_creation object that carries
+      ephemeral_5m_input_tokens only. The object reports no one-hour count,
+      so cache_creation_long_ttl_tokens is absent rather than 0.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Summarize the policy."}]
+      config: {max_tokens: 64}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            type: message
+            id: msg_111i
+            model: claude-test
+            role: assistant
+            content: [{type: text, text: "Done."}]
+            stop_reason: end_turn
+            stop_sequence: null
+            usage:
+              input_tokens: 20
+              cache_creation_input_tokens: 500
+              cache_read_input_tokens: 1000
+              cache_creation: {ephemeral_5m_input_tokens: 500}
+              output_tokens: 5
+    expected:
+      response:
+        finish_reason: stop
+        usage:
+          prompt_tokens: 1520
+          completion_tokens: 5
+          total_tokens: 1525
+          cached_tokens: 1000
+          cache_creation_tokens: 500
+        usage_absent_keys: [cache_creation_long_ttl_tokens]
+
   - name: streamed_usage_from_message_start
     description: |
       A streamed call. message_start carries the input count, both cache

@@ -2,7 +2,7 @@
 
 Pins the **declared-field-realization** arm (llm-provider §6 clause (b), proposal 0108) on a **non-additive
 scalar** — the OpenAI `temperature` sampling field. A declared `RuntimeConfig` field is realized on the wire
-under its own name, and while the caller sets it the wire key is **managed**: a matching extras value is a
+under its own name, and while the mapping produces it the wire key is **managed**: a matching extras value is a
 redundant no-op, a conflicting one is rejected pre-send. This closes the silent double-set where an extras
 `temperature` would override the declared one.
 
@@ -14,7 +14,7 @@ scalar mechanic.
 - llm-provider §6 — *Managed-field collision* clause (b): a wire key realizing a declared field is managed while
   produced; the reject arm (non-additive) rejects a conflicting extras value pre-send, the matching arm is a no-op.
 - llm-provider §8.1 — the declared sampling fields (`temperature` / `top_p` / `max_tokens` / `seed` /
-  `frequency_penalty` / `presence_penalty`) are managed non-additive realizations while the caller sets them.
+  `frequency_penalty` / `presence_penalty`) are managed non-additive realizations while the mapping produces them.
 - llm-provider §7 — `provider_invalid_request` raised at pre-send validation, no request issued.
 
 **Cases:**

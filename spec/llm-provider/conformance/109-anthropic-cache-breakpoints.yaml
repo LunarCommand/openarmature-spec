@@ -558,6 +558,38 @@ cases:
     expected:
       response: {finish_reason: stop}
 
+  - name: merged_no_class_and_short_with_call_long_gives_1h
+    description: |
+      A call with prompt_cache {ttl: "long"}. The message is marked {} with
+      no ttl of its own, so its class is the call's, long; its last block is
+      marked {ttl: "short"}. The one cache_control carries "1h", the longest
+      class once each marker's class is resolved.
+    call:
+      operation: complete
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_breakpoint: {ttl: "short"}}
+          cache_breakpoint: {}
+      config:
+        max_tokens: 64
+        prompt_cache: {ttl: "long"}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_control: {type: ephemeral, ttl: "1h"}}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109t, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
   - name: first_of_two_system_messages_marked_sends_two_blocks
     description: |
       Two system messages, only the first marked. `system` goes out as two
@@ -638,8 +670,9 @@ cases:
       Every adapter. The model lacks native structured output and the call
       passes its own tool, so the mapping takes prompt augmentation. A
       marked system message is followed by a user message. The marked block
-      is system[0], exactly, and the message list is the caller's, exactly,
-      so the directive is in neither the marked block nor the message list.
+      is system[0], exactly, system[1] is a text block, and the message list
+      is the caller's, exactly, so the directive is in a block of its own,
+      not in the marked block or the message list.
     mock_provider:
       capabilities:
         supports_native_structured_output: false
@@ -669,6 +702,53 @@ cases:
     expected_wire_request_absent_keys: [output_config, tool_choice]
     expected_wire_request_at:
       system[0]: {type: text, text: "You are terse.", cache_control: {type: ephemeral}}
+      system[1].type: text
+      messages: [{role: user, content: "Generate."}]
+    expected:
+      response:
+        finish_reason: stop
+        parsed: {value: 42}
+
+  - name: prompt_augmentation_marked_then_unmarked_system_message
+    description: |
+      Every adapter, on the same fallback path. A marked system message is
+      followed by an unmarked one and a user message. system[0] is the
+      marked block exactly, its text plus "\n\n" and cache_control, and
+      system[1] is the unmarked message's block exactly, with no separator
+      since it is the last system message. The message list is the
+      caller's, exactly. So the directive went after the caller's blocks,
+      not directly after the marked one.
+    mock_provider:
+      capabilities:
+        supports_native_structured_output: false
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109s, model: claude-test, role: assistant, content: [{type: text, text: '{"value":42}'}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 60, output_tokens: 4}}
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You are terse.", cache_breakpoint: {}}
+        - {role: system, content: "Today is Monday."}
+        - {role: user, content: "Generate."}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          parameters:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+      response_schema:
+        type: object
+        properties:
+          value: {type: integer}
+        required: [value]
+        additionalProperties: false
+      config: {max_tokens: 64}
+    expected_wire_request_absent_keys: [output_config, tool_choice]
+    expected_wire_request_at:
+      system[0]: {type: text, text: "You are terse.\n\n", cache_control: {type: ephemeral}}
+      system[1]: {type: text, text: "Today is Monday."}
       messages: [{role: user, content: "Generate."}]
     expected:
       response:
@@ -678,9 +758,11 @@ cases:
   - name: prompt_augmentation_marked_user_message
     description: |
       Every adapter, on the same fallback path. The only message is a marked
-      string-content user message, so the directive goes in `system`. The
-      message list is exactly that message as a one-block array carrying
-      cache_control.
+      string-content user message. messages[0] is exactly that message as a
+      one-block array carrying cache_control, so the directive is not in the
+      marked message. The case does not assert where the directive went: a
+      separate message after the marked one leaves the marked prefix intact,
+      and §8.2.5.1 allows it.
     mock_provider:
       capabilities:
         supports_native_structured_output: false
@@ -708,10 +790,10 @@ cases:
       config: {max_tokens: 64}
     expected_wire_request_absent_keys: [output_config, tool_choice]
     expected_wire_request_at:
-      messages:
-        - role: user
-          content:
-            - {type: text, text: "Generate.", cache_control: {type: ephemeral}}
+      messages[0]:
+        role: user
+        content:
+          - {type: text, text: "Generate.", cache_control: {type: ephemeral}}
     expected:
       response:
         finish_reason: stop

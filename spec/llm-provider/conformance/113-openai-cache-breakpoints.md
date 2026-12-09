@@ -52,14 +52,16 @@ content form the spec leaves open for an assistant message with tool calls and n
   marked assistant message holding only a thinking block and tool calls, a marker on a `Tool`, and a marker on a
   signed empty text block followed by an unmarked text block. `calls[13]` is the same request without those
   markers. Both are sent, and their bytes are identical.
-- `calls[14]`: a call whose only marker sits on a `Tool`, with `{ttl: medium}`, raises
+- `calls[14]`: on a call with `prompt_cache: {ttl: long}`, a message marked with no `ttl` takes the call's
+  class, so merged with its last block's `short` marker it sends one breakpoint with `ttl: "12h"`.
+- `calls[15]`: a call whose only marker sits on a `Tool`, with `{ttl: medium}`, raises
   `provider_invalid_request`, and no request is sent.
 
 **What passes:**
 
-- `calls[0]` to `calls[11]` send the exact bodies shown and return the mock's `Response`.
+- `calls[0]` to `calls[11]` and `calls[14]` send the exact bodies shown and return the mock's `Response`.
 - `calls[12]` and `calls[13]` each send one request, and the two requests are byte-identical.
-- `calls[14]` raises before sending.
+- `calls[15]` raises before sending.
 
 **What fails:**
 
@@ -73,4 +75,6 @@ content form the spec leaves open for an assistant message with tool calls and n
 - A request rejected, or a breakpoint dropped, because it carries more than four breakpoints.
 - `calls[12]` rejected, or differing from `calls[13]` in any byte, such as a `prompt_cache_breakpoint` on a
   part or a tool, or the last assistant message sent as parts.
-- `calls[14]` sending a request, or ignoring the malformed marker because a `Tool` marker sends nothing.
+- `calls[14]` sending `"30m"`, as a merge that compares the markers' own `ttl`s before giving a marker the
+  call's class would.
+- `calls[15]` sending a request, or ignoring the malformed marker because a `Tool` marker sends nothing.

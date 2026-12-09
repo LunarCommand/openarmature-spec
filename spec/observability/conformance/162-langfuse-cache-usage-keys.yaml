@@ -24,17 +24,20 @@
 #
 # Harness notes:
 #   - The OpenAI cases use the `mock_llm` list form, an OpenAI-compatible
-#     mock. The Anthropic case uses the mapping form with `mapping:
-#     anthropic` (conformance-adapter §5.5), so its response is an Anthropic
-#     Messages body and its call is bound to an Anthropic provider. It does
-#     not set `capabilities`. Its call sets `max_tokens`, which llm-provider
-#     §8.2.1 requires on every request.
+#     mock. The two Anthropic cases use the mapping form with `mapping:
+#     anthropic` (conformance-adapter §5.5), so their responses are Anthropic
+#     Messages bodies and their calls are bound to an Anthropic provider. They
+#     do not set `capabilities`. Their calls set `max_tokens`, which
+#     llm-provider §8.2.1 requires on every request.
 #   - The case with `prompt_cache` writes it in `calls_llm.config` and its
 #     marker as `cache_breakpoint: {}` on a message (llm-provider §3, §6).
 #   - Each Generation entry lists `usage` in `absent_keys`, so an
 #     implementation that also sends the deprecated field fails.
 #     `usageDetails_absent_keys` lists the keys that must be missing, so a
-#     not-reported count sent as `0` or `null` fails.
+#     not-reported count sent as `0` or `null` fails. Every case lists
+#     `input_cache_creation_5m`, a key Langfuse's Anthropic definitions also
+#     price, so a mapping that sends the same writes under a second key, and
+#     so counts them twice, fails.
 
 cases:
   - name: openai_read_and_write_leave_input
@@ -93,7 +96,7 @@ cases:
                   input_cache_creation: 300
                   output: 5
                   total: 1005
-                usageDetails_absent_keys: [input_cache_creation_1h]
+                usageDetails_absent_keys: [input_cache_creation_1h, input_cache_creation_5m]
                 absent_keys: [usage]
                 children: []
 
@@ -146,7 +149,7 @@ cases:
                   input_cache_read: 800
                   output: 5
                   total: 1005
-                usageDetails_absent_keys: [input_cache_creation, input_cache_creation_1h]
+                usageDetails_absent_keys: [input_cache_creation, input_cache_creation_1h, input_cache_creation_5m]
                 absent_keys: [usage]
                 children: []
 
@@ -201,7 +204,7 @@ cases:
                   input_cache_read: 800
                   output: 5
                   total: 1005
-                usageDetails_absent_keys: [input, input_cache_creation, input_cache_creation_1h]
+                usageDetails_absent_keys: [input, input_cache_creation, input_cache_creation_1h, input_cache_creation_5m]
                 absent_keys: [usage]
                 children: []
 
@@ -253,7 +256,7 @@ cases:
                   input_cache_read: 800
                   output: 5
                   total: 105
-                usageDetails_absent_keys: [input, input_cache_creation, input_cache_creation_1h]
+                usageDetails_absent_keys: [input, input_cache_creation, input_cache_creation_1h, input_cache_creation_5m]
                 absent_keys: [usage]
                 children: []
 
@@ -301,7 +304,7 @@ cases:
                   input: 100
                   output: 5
                   total: 105
-                usageDetails_absent_keys: [input_cache_read, input_cache_creation, input_cache_creation_1h]
+                usageDetails_absent_keys: [input_cache_read, input_cache_creation, input_cache_creation_1h, input_cache_creation_5m]
                 absent_keys: [usage]
                 children: []
 
@@ -356,7 +359,7 @@ cases:
                   input_cache_creation: 0
                   output: 5
                   total: 105
-                usageDetails_absent_keys: [input_cache_creation_1h]
+                usageDetails_absent_keys: [input_cache_creation_1h, input_cache_creation_5m]
                 absent_keys: [usage]
                 children: []
 
@@ -416,7 +419,7 @@ cases:
                   input_cache_creation: 300
                   output: 5
                   total: 1005
-                usageDetails_absent_keys: [input_cache_read, input_cache_creation_1h]
+                usageDetails_absent_keys: [input_cache_read, input_cache_creation_1h, input_cache_creation_5m]
                 absent_keys: [usage]
                 children: []
 
@@ -485,5 +488,71 @@ cases:
                   input_cache_creation_1h: 300
                   output: 5
                   total: 1525
+                usageDetails_absent_keys: [input_cache_creation_5m]
+                absent_keys: [usage]
+                children: []
+
+  - name: anthropic_long_lifetime_writes_above_writes_omit_creation
+    description: |
+      The Anthropic mock reports input_tokens 20, no cache reads
+      (cache_read_input_tokens 0), cache_creation_input_tokens 300, and a
+      cache_creation object whose ephemeral_1h_input_tokens, 500, is more
+      than the writes. input_cache_creation is writes less long-lifetime
+      writes, which comes out negative, so it is omitted.
+      input_cache_creation_1h is 500, input is 20 and input_cache_read 0.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Summarize the report."}]
+          config:
+            max_tokens: 1024
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      mapping: anthropic
+      responses:
+        - status: 200
+          body:
+            id: msg_162i
+            type: message
+            role: assistant
+            model: test-model
+            content:
+              - {type: text, text: "Done."}
+            stop_reason: end_turn
+            stop_sequence: null
+            usage:
+              input_tokens: 20
+              cache_read_input_tokens: 0
+              cache_creation_input_tokens: 300
+              cache_creation: {ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 500}
+              output_tokens: 5
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.usage.prompt_tokens": 320
+            "openarmature.llm.cache_creation.input_tokens": 300
+            "openarmature.llm.cache_creation.long_ttl.input_tokens": 500
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 20
+                  input_cache_read: 0
+                  input_cache_creation_1h: 500
+                  output: 5
+                  total: 325
+                usageDetails_absent_keys: [input_cache_creation, input_cache_creation_5m]
                 absent_keys: [usage]
                 children: []

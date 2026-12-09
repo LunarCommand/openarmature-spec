@@ -66,6 +66,9 @@ appears in a payload.
     `LlmCompletionEvent` carry `["messages[0]", "messages[2]"]`, and the event's `input_messages` is exactly
     the system message, a system message whose content is `<any-string>`, and the user message. The event's
     `structured_output_path` is `prompt_augmentation`.
+11. `null_ttl_counts_as_absent`: `prompt_cache: {automatic: true, ttl: null}` and no marker. The `null` counts
+    as absent, so only the `automatic` attribute and `modelParameters.prompt_cache_automatic` are emitted, and
+    the event's `prompt_cache` is exactly `{automatic: true}`.
 
 **What passes:**
 
@@ -82,8 +85,8 @@ appears in a payload.
 
 - Gating the settings or locators on `disable_provider_payload` (cases 1, 8) or on `disable_genai_semconv`
   (case 5).
-- Emitting an attribute or Langfuse field for a setting the call did not supply (cases 2, 4), or filling in
-  a default in the event's `prompt_cache` (cases 2, 4, 9).
+- Emitting an attribute or Langfuse field for a setting the call did not supply or supplied as `null` (cases
+  2, 4, 11), or filling in a default in the event's `prompt_cache` (cases 2, 4, 9, 11).
 - Leaving out a tool's locator, or the locator of a marker that sends nothing on the wire (cases 1, 6).
 - Ordering a message's locator before its marked block's (case 3), or tools after messages (case 1).
 - Carrying `cache_breakpoint` on a message or block in `input_messages` or `openarmature.llm.input.messages`

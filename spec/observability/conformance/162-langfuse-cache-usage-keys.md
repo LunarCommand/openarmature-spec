@@ -46,10 +46,17 @@ reported or when its subtraction comes out negative, and a reported zero is sent
    with `output_tokens` 5, give `{input: 20, input_cache_read: 1000, input_cache_creation: 200,
    input_cache_creation_1h: 300, output: 5, total: 1525}`. The span carries `prompt_tokens` 1520, the read
    count 1000, the write count 500 and the long-lifetime count 300.
+9. `anthropic_long_lifetime_writes_above_writes_omit_creation`: under `mapping: anthropic`, `input_tokens`
+   20, `cache_read_input_tokens` 0 and `cache_creation_input_tokens` 300, with a `cache_creation` object
+   reporting 500 long-lifetime writes, more than the writes. `input_cache_creation` would be negative, so it
+   is omitted, and the Generation sends `{input: 20, input_cache_read: 0, input_cache_creation_1h: 500,
+   output: 5, total: 325}`.
 
 Every case lists `usage` in the Generation's `absent_keys`. Every OpenAI case asserts
 `openarmature.llm.cache_creation.long_ttl.input_tokens` absent from the span, and each case lists in
-`usageDetails_absent_keys` the keys whose counts are not reported.
+`usageDetails_absent_keys` the keys whose counts are not reported. Every case also lists
+`input_cache_creation_5m`, a key Langfuse's Anthropic definitions also price, so the same writes sent under a
+second key fail.
 
 **What passes:**
 
@@ -57,7 +64,7 @@ Every case lists `usage` in the Generation's `absent_keys`. Every OpenAI case as
 - `input` is `prompt_tokens` less the read and write counts, and each cache count has its own key.
 - `input_cache_creation` is the write count less the long-lifetime part, and `input_cache_creation_1h` is the
   long-lifetime part, which only the Anthropic mapping reports.
-- `total` is the provider's total in every case, including the Anthropic case, where it is the derived
+- `total` is the provider's total in every case, including the Anthropic cases, where it is the derived
   `total_tokens`.
 - A key whose count is not reported, or whose subtraction is negative, is missing, and the others are sent.
 
@@ -65,7 +72,7 @@ Every case lists `usage` in the Generation's `absent_keys`. Every OpenAI case as
 
 - Sending the usage as `usage`, or as both fields (every case).
 - Sending `prompt_tokens` as `input` with the cache counts left in it (cases 1, 2, 7, 8).
-- Leaving out a cache key whose count is reported (cases 1 to 4 and 6 to 8).
+- Leaving out a cache key whose count is reported (cases 1 to 4 and 6 to 9).
 - Sending `input` from a not-reported `prompt_tokens`, as `0` for example (case 3), or as a negative number
   or `0` when the subtraction is negative (case 4).
 - Sending a not-reported cache count as `0` or `null` (cases 2, 3, 4, 5, 7).
@@ -73,6 +80,9 @@ Every case lists `usage` in the Generation's `absent_keys`. Every OpenAI case as
 - Inferring a long-lifetime part from the request's `ttl: "long"` (case 7), or sending
   `input_cache_creation_1h` for any OpenAI call (cases 1 to 7).
 - Summing the keys for `total` instead of sending the provider's total (cases 3, 4).
-- Leaving the long-lifetime writes inside `input_cache_creation` (case 8).
+- Leaving the long-lifetime writes inside `input_cache_creation` (case 8), or sending a negative or `0`
+  `input_cache_creation` when the long-lifetime part exceeds the writes (case 9).
+- Sending the writes under a second key, such as `input_cache_creation_5m`, so Langfuse counts them twice
+  (every case).
 - A span missing `prompt_tokens` or a cache attribute (cases 1, 8), or carrying
   `openarmature.llm.cache_creation.long_ttl.input_tokens` for an OpenAI call (cases 1 to 7).

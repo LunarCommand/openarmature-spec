@@ -645,3 +645,65 @@ cases:
                 - {role: system, content: "You are terse."}
                 - {role: system, content: "<any-string>"}
                 - {role: user, content: "Name one person."}
+
+  - name: null_ttl_counts_as_absent
+    description: |
+      A call with prompt_cache {automatic: true, ttl: null} and no marker. A
+      null subfield counts as absent (llm-provider §6), so the span carries
+      the automatic attribute only, the Generation carries
+      modelParameters.prompt_cache_automatic only, and the event's
+      prompt_cache is exactly {automatic: true}.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "When did order 42 ship?"}]
+          config:
+            prompt_cache: {automatic: true, ttl: null}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-163k
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Monday."}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 2, total_tokens: 22}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.request.prompt_cache.automatic": true
+          attributes_absent:
+            - "openarmature.llm.request.prompt_cache.ttl"
+            - "openarmature.llm.request.cache_breakpoints"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                modelParameters:
+                  prompt_cache_automatic: true
+                modelParameters_absent_keys: [prompt_cache_ttl]
+                metadata_absent: [cache_breakpoints]
+                children: []
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              prompt_cache: {automatic: true}
+              cache_breakpoints: []

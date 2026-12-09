@@ -39,16 +39,18 @@ Every case asserts all six `usage` fields, each by value or by absence.
 5. `no_cache_creation_object_long_ttl_absent`: with no `cache_creation` object,
    `cache_creation_long_ttl_tokens` is absent.
 6. `null_cache_creation_object_long_ttl_absent`: with `cache_creation: null`, it is absent too.
-7. `streamed_usage_from_message_start`: `message_start` carries case 1's counts and object, and
+7. `cache_creation_without_1h_count_long_ttl_absent`: with a `cache_creation` object that has no
+   `ephemeral_1h_input_tokens`, it is absent as well, not `0`.
+8. `streamed_usage_from_message_start`: `message_start` carries case 1's counts and object, and
    `message_delta` carries `output_tokens: 5`. The record equals case 1's.
-8. `streamed_null_delta_counters_replace_nothing`: `message_delta` also carries `input_tokens: null` and
-   `cache_read_input_tokens: null`. The record equals case 7's, and `raw.usage` keeps `message_start`'s
+9. `streamed_null_delta_counters_replace_nothing`: `message_delta` also carries `input_tokens: null` and
+   `cache_read_input_tokens: null`. The record equals case 8's, and `raw.usage` keeps `message_start`'s
    counts with `output_tokens: 5`.
 
 **What passes:**
 
 - Each case's usage record as listed, with the absent fields absent.
-- Case 8's `raw.usage` equal to the merged usage written.
+- Case 9's `raw.usage` equal to the merged usage written.
 
 **What fails:**
 
@@ -59,6 +61,7 @@ Every case asserts all six `usage` fields, each by value or by absence.
 - A `null` counter, or a missing one, that makes `prompt_tokens` not reported.
 - A malformed counter coerced to a number, or `input_tokens` alone substituted for `prompt_tokens`, or the
   call raising because of the counter.
-- `cache_creation_long_ttl_tokens` set when the `cache_creation` object is missing or `null`.
+- `cache_creation_long_ttl_tokens` set when the `cache_creation` object is missing or `null`, or reports no
+  one-hour count.
 - On a stream, the `cache_creation` object lost in the merge, a `null` counter in `message_delta` replacing
   `message_start`'s count, or the `null` written into `raw`.
