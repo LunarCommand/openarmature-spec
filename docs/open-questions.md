@@ -560,8 +560,10 @@ response-side clause.
 - **Whether a call rejected before sending gets an LLM span.** [still-relevant]:
   observability §5.5 requires "a span per LLM provider attempt", and a call
   rejected before any request is sent may or may not count as one. Fixture 161's
-  pre-send case therefore asserts only the typed event's null path. Settling it
-  would let a fixture assert the path attribute's absence on that span too.
+  pre-send case therefore asserts only the typed event's null path, and fixture
+  163's pre-send case only the event's `prompt_cache`, since observability
+  §5.5.16 leaves it open too. Settling it would let a fixture assert the path
+  attribute's absence, and the cache-setting attributes, on that span too.
 - **What an implementation does with a `$schema` it does not recognize.**
   [still-relevant]: llm-provider §5 reads a `response_schema` that declares no
   `$schema` as draft 2020-12, so that validation does not depend on the
