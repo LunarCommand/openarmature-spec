@@ -871,9 +871,9 @@ Where a mapping **derives** `total_tokens` (§8.2 — the providers that do not 
 a derived total whose addend is not reported (malformed or absent) is **itself not reported** (`null`); a
 mapping **MUST NOT** substitute the surviving addend as the total, which would report a figure the
 provider never sent. The same holds where a mapping derives `prompt_tokens` (§8.2, which adds the cache
-counters to `input_tokens`), except that a cache counter the response does not carry adds nothing: a
-response without cache counters, from a server or proxy that leaves them out, still reports its input
-count. A malformed cache counter makes `prompt_tokens`, and so a total derived from it, not reported, and a
+counters to `input_tokens`), except that a cache counter the response does not carry, or carries as
+`null` (§8.2.2), adds nothing: a response without cache counters, from a server or proxy that leaves them
+out, still reports its input count. A malformed cache counter makes `prompt_tokens`, and so a total derived from it, not reported, and a
 mapping **MUST NOT** substitute `input_tokens` alone.
 
 The rule binds every surface that renders a counter, not only `Response.usage`: the typed
@@ -1664,9 +1664,10 @@ when the breakpoint has no class.
   breakpoint where the caller put it, where a single joined block would move it to the end of the last
   system message.
 - **The breakpoint limit.** Anthropic accepts at most four breakpoints per request, and automatic caching
-  takes one of them. The mapping counts the `cache_control` entries it would send, plus one when it sends
-  the top-level field, and MUST reject a request whose count exceeds four before sending, with
-  `provider_invalid_request` (§7). The count is of entries, not markers: markers merged onto one element
+  takes one of them. The mapping counts the `cache_control` entries it would send for markers, plus one
+  when `prompt_cache.automatic` is `true`, and MUST reject a request whose count exceeds four before
+  sending, with `provider_invalid_request` (§7). A top-level `cache_control` supplied through extras is not
+  counted: the mapping does not interpret an extras value, and Anthropic decides what it does with it. The count is of entries, not markers: markers merged onto one element
   count once, and a marker that lands nowhere counts zero. Anthropic's other limits stay with Anthropic and
   map by §8.2.3, among them its rule that a longer-lived breakpoint precede a shorter one and its rule
   that, with automatic caching, an explicit breakpoint on the last block carry the automatic one's `ttl`.

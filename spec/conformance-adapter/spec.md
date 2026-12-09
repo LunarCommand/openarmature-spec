@@ -1412,8 +1412,8 @@ llm-provider mock, each meaning the capability is present when absent:
   carrying an image block fails with `provider_unsupported_content_block` (llm-provider §7), raised before
   sending or mapped from the provider's rejection.
 
-llm-provider fixtures 026, 027, 072 and 118 use the first, 040, 041, 050, 051, 085 and 109 the second, and
-016, 035, 039 and 049 the third.
+llm-provider fixtures 026, 027, 072 and 118 use the first, 040, 041, 050, 051, 085, 101 and 109 the second,
+and 016, 035, 039 and 049 the third.
 
 **Call configuration.** Beyond the pipeline-utilities §6.1 four-field record, the `call.retry`
 mapping accepts the two llm-provider adaptive fields (llm-provider §7.1):

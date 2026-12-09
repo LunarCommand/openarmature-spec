@@ -2772,10 +2772,10 @@ are `input`, `output` and `total` with no cache key; §8.4.5 and §8.4.7 send th
 tokens no bucket holds, as Gemini's can, and a bucket can be omitted (above).
 
 `input_cache_read` and `input_cache_creation` are the key names Langfuse's built-in price definitions
-carry for every OpenAI, Anthropic and Gemini model that prices a cache read or write, so one pair serves
-every mapping. `input_cache_creation` carries the short-lifetime write price. `input_cache_creation_1h`
-carries the long-lifetime price, and only Anthropic definitions have it; only llm-provider §8.2 reports the
-long part, so the key reaches Langfuse only for Anthropic calls. An OpenAI call that writes with the `long`
+carry for every OpenAI chat, Anthropic and Gemini model that prices a cache read or write, so one pair
+serves every mapping. `input_cache_creation` carries the short-lifetime write price.
+`input_cache_creation_1h` carries the long-lifetime price, and only Anthropic definitions have it; only
+llm-provider §8.2 reports the long part, so the key reaches Langfuse only for Anthropic calls. An OpenAI call that writes with the `long`
 class is priced at the short rate. Chat Completions reports its writes without a lifetime split, and
 Langfuse's OpenAI definitions carry no one-hour price, so no key the mapping could send would price them
 right. The mapping does not infer the split from the request: llm-provider §6's usage fields carry what the
