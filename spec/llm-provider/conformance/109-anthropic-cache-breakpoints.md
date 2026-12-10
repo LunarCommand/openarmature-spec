@@ -19,8 +19,7 @@ directive stays out of every element the caller marked.
   marker.
 - llm-provider §3.1.7: the signed empty text block is dropped before the marker lands.
 - llm-provider §8.2.5.1: the prompt-augmentation directive never goes into a marked block or message; with a
-  marked system message it goes in a block of its own after the caller's, and when it would go inside a
-  marked message it goes in `system`.
+  marked system message it goes in a block of its own after the caller's.
 
 **Cases:**
 
@@ -72,8 +71,8 @@ adapter. The mock's capability metadata says the model lacks native structured o
 its own tool, so tool coercion is unavailable. Each asserts that the request carries no `output_config` and no
 `tool_choice`, so neither the native path nor coercion ran. None asserts the directive's text, which is the
 implementation's own; `expected_wire_request_at` reaches only the elements named above. Case 20 does not
-assert where the directive went: a separate message after the marked one leaves the marked prefix intact,
-which §8.2.5.1 allows.
+assert where the directive went: §8.2.5.1 allows `system` or a message of its own after the marked one,
+and both leave the marked message as the caller built it.
 
 **What passes:**
 

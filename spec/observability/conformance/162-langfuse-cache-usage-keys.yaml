@@ -18,7 +18,7 @@
 # `prompt_tokens_details.cached_tokens` and `cache_write_tokens` and never
 # reports a long-lifetime part, so every OpenAI case asserts that attribute
 # absent from the span and `input_cache_creation_1h` absent from the
-# Generation. The Anthropic case comes through §8.2.2, whose `prompt_tokens`
+# Generation. The Anthropic cases come through §8.2.2, whose `prompt_tokens`
 # adds both cache counters to `input_tokens` and whose long part is
 # `cache_creation.ephemeral_1h_input_tokens`.
 #
@@ -500,6 +500,8 @@ cases:
       than the writes. input_cache_creation is writes less long-lifetime
       writes, which comes out negative, so it is omitted.
       input_cache_creation_1h is 500, input is 20 and input_cache_read 0.
+      The span carries prompt_tokens 320, the reported read count 0, the
+      write count 300 and the long-lifetime write count 500.
     state:
       fields:
         answer: {type: string, default: ""}
@@ -537,6 +539,7 @@ cases:
       llm_spans:
         - attributes:
             "openarmature.llm.usage.prompt_tokens": 320
+            "openarmature.llm.cache_read.input_tokens": 0
             "openarmature.llm.cache_creation.input_tokens": 300
             "openarmature.llm.cache_creation.long_ttl.input_tokens": 500
       langfuse_trace:

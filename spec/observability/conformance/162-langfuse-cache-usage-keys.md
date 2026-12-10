@@ -50,7 +50,8 @@ reported or when its subtraction comes out negative, and a reported zero is sent
    20, `cache_read_input_tokens` 0 and `cache_creation_input_tokens` 300, with a `cache_creation` object
    reporting 500 long-lifetime writes, more than the writes. `input_cache_creation` would be negative, so it
    is omitted, and the Generation sends `{input: 20, input_cache_read: 0, input_cache_creation_1h: 500,
-   output: 5, total: 325}`.
+   output: 5, total: 325}`. The span carries `prompt_tokens` 320, the reported read count 0, the write count
+   300 and the long-lifetime count 500.
 
 Every case lists `usage` in the Generation's `absent_keys`. Every OpenAI case asserts
 `openarmature.llm.cache_creation.long_ttl.input_tokens` absent from the span, and each case lists in
@@ -71,12 +72,12 @@ second key fail.
 **What fails:**
 
 - Sending the usage as `usage`, or as both fields (every case).
-- Sending `prompt_tokens` as `input` with the cache counts left in it (cases 1, 2, 7, 8).
+- Sending `prompt_tokens` as `input` with the cache counts left in it (cases 1, 2, 7, 8, 9).
 - Leaving out a cache key whose count is reported (cases 1 to 4 and 6 to 9).
 - Sending `input` from a not-reported `prompt_tokens`, as `0` for example (case 3), or as a negative number
   or `0` when the subtraction is negative (case 4).
 - Sending a not-reported cache count as `0` or `null` (cases 2, 3, 4, 5, 7).
-- Dropping a reported zero (case 6).
+- Dropping a reported zero from the Generation (cases 6, 9) or from the span (case 9).
 - Inferring a long-lifetime part from the request's `ttl: "long"` (case 7), or sending
   `input_cache_creation_1h` for any OpenAI call (cases 1 to 7).
 - Summing the keys for `total` instead of sending the provider's total (cases 3, 4).
@@ -84,5 +85,5 @@ second key fail.
   `input_cache_creation` when the long-lifetime part exceeds the writes (case 9).
 - Sending the writes under a second key, such as `input_cache_creation_5m`, so Langfuse counts them twice
   (every case).
-- A span missing `prompt_tokens` or a cache attribute (cases 1, 8), or carrying
+- A span missing `prompt_tokens` or a cache attribute (cases 1, 8, 9), or carrying
   `openarmature.llm.cache_creation.long_ttl.input_tokens` for an OpenAI call (cases 1 to 7).

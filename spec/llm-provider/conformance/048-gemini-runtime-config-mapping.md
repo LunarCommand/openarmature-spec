@@ -1,6 +1,6 @@
 # 048 — Gemini RuntimeConfig field mapping
 
-Verifies §8.3.1 — all seven §6 declared `RuntimeConfig` fields map under `generationConfig`.
+Verifies §8.3.1 — all seven §6 declared `RuntimeConfig` sampling fields map under `generationConfig`.
 
 **Spec sections exercised:**
 
@@ -10,7 +10,7 @@ Verifies §8.3.1 — all seven §6 declared `RuntimeConfig` fields map under `ge
 
 **What passes:**
 
-- All seven declared fields appear under `generationConfig` with the Gemini wire names.
+- All seven declared sampling fields appear under `generationConfig` with the Gemini wire names.
 - `frequency_penalty` / `presence_penalty` map directly (no rejection), unlike the §8.2 Anthropic
   mapping which lacks them.
 

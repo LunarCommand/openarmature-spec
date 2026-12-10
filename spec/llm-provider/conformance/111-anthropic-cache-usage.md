@@ -12,7 +12,8 @@ makes `prompt_tokens` and `total_tokens` not reported. On a stream the counts co
 - llm-provider §8.2.2 `usage`: `prompt_tokens` ← `input_tokens` + `cache_read_input_tokens` +
   `cache_creation_input_tokens`; `cached_tokens` and `cache_creation_tokens` from the two counters, `0` a
   reported zero; a `null` counter treated as not carried; `cache_creation_long_ttl_tokens` ←
-  `cache_creation.ephemeral_1h_input_tokens`, absent when the object is absent or `null`.
+  `cache_creation.ephemeral_1h_input_tokens`, absent when it or the `cache_creation` object is absent or
+  `null`.
 - llm-provider §6 `usage`: `prompt_tokens` counts every input token, cached and written included.
 - llm-provider §7 *Malformed usage counter*: a derived `prompt_tokens` with a malformed cache counter is not
   reported, and neither is the total derived from it; a cache counter the response does not carry adds

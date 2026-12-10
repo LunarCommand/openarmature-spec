@@ -20,17 +20,19 @@
 # system message, or a `null` marker, `system` stays a string.
 #
 # No case carries more than four markers, so §8.2.1's breakpoint limit never
-# applies here (fixture 110 covers it). Every case but the last two asserts
-# its whole request body, which is exact (conformance-adapter §8.4).
+# applies here (fixture 110 covers it). Every case but the last three
+# asserts its whole request body, which is exact (conformance-adapter §8.4).
 #
-# The last two cases run the prompt-augmentation fallback for every adapter.
-# The mock's capability metadata says the model lacks native structured
-# output, and the call passes its own tool, so tool coercion is unavailable
-# (§8.2.5.1). `expected_wire_request_absent_keys: [output_config,
+# The last three cases run the prompt-augmentation fallback for every
+# adapter. The mock's capability metadata says the model lacks native
+# structured output, and the call passes its own tool, so tool coercion is
+# unavailable (§8.2.5.1). `expected_wire_request_absent_keys: [output_config,
 # tool_choice]` shows that neither the native path nor coercion ran. The
 # directive's text is the implementation's own, so `expected_wire_request_at`
-# (conformance-adapter §5.16) asserts only the elements the caller marked
-# and the message list, never the directive.
+# (conformance-adapter §5.16) asserts only named elements: the marked block
+# or message, case 19's unmarked block, the type of case 18's directive
+# block, and the message list in cases 18 and 19. None asserts the
+# directive's text.
 #
 # `mapping: anthropic` and `mock_provider.capabilities` are defined in
 # fixture 001's harness note.
@@ -760,9 +762,9 @@ cases:
       Every adapter, on the same fallback path. The only message is a marked
       string-content user message. messages[0] is exactly that message as a
       one-block array carrying cache_control, so the directive is not in the
-      marked message. The case does not assert where the directive went: a
-      separate message after the marked one leaves the marked prefix intact,
-      and §8.2.5.1 allows it.
+      marked message. The case does not assert where the directive went:
+      §8.2.5.1 allows `system` or a message of its own after the marked one,
+      and both leave the marked message as the caller built it.
     mock_provider:
       capabilities:
         supports_native_structured_output: false

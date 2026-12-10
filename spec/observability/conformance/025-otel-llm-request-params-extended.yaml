@@ -1,13 +1,13 @@
 # §5.5.2 extended request-parameter attribute list (proposal 0032):
-# all seven declared RuntimeConfig fields set on a single call;
+# all seven declared RuntimeConfig sampling fields set on a single call;
 # verifies the LLM provider span carries the corresponding seven
 # gen_ai.request.* attributes with their values.
 
 cases:
   - name: all_request_params_emitted
     description: |
-      Single LLM call with all seven §6 declared RuntimeConfig fields
-      set. The OTel observer emits each as the corresponding §5.5.2
+      Single LLM call with all seven §6 declared RuntimeConfig sampling
+      fields set. The OTel observer emits each as the corresponding §5.5.2
       gen_ai.request.* attribute on the LLM provider span. The pre-0032
       four (temperature, max_tokens, top_p, seed) and the three new
       ones (frequency_penalty, presence_penalty, stop_sequences) MUST

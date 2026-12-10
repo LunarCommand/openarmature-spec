@@ -8,7 +8,7 @@
 # `completion_tokens`. `cached_tokens` comes from `cache_read_input_tokens`
 # and `cache_creation_tokens` from `cache_creation_input_tokens`.
 # `cache_creation_long_ttl_tokens` comes from
-# `cache_creation.ephemeral_1h_input_tokens`, and is absent when the
+# `cache_creation.ephemeral_1h_input_tokens`, and is absent when it or the
 # `cache_creation` object is absent or null.
 #
 # A cache counter the response does not carry, or carries as null, adds
