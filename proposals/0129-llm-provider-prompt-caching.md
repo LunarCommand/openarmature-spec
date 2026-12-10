@@ -97,11 +97,17 @@
   - spec/llm-provider/conformance/084-anthropic-stream-text.{yaml,md} (its usage now reports
     `cached_tokens: 0` and `cache_creation_tokens: 0`; its header, and its md's *Cases* paragraph,
     sections-exercised bullet and failure list, no longer say the cache counts stay unpromoted)
-  - spec/llm-provider/conformance/090-gemini-stream-text-usage.yaml (its `usage_absent_keys` lists
-    `cache_creation_long_ttl_tokens`)
+  - spec/llm-provider/conformance/090-gemini-stream-text-usage.{yaml,md} (its `usage_absent_keys` lists
+    `cache_creation_long_ttl_tokens`, and its md says so)
+  - spec/llm-provider/conformance/032-runtime-config-declared-fields-and-null-skip.{yaml,md} and
+    048-gemini-runtime-config-mapping.{yaml,md}, spec/observability/conformance/
+    025-otel-llm-request-params-extended.{yaml,md} and spec/prompt-management/conformance/
+    013-prompt-sampling-from-backend.md (their notes name the seven declared sampling fields, since
+    `RuntimeConfig` now declares eight)
   - spec/llm-provider/conformance/108 to 118 (new)
-  - spec/retrieval-provider/conformance/054-embed-cohere-declared-field-collisions.md (its
-    sections-exercised bullet says clause (b) manages a field while the mapping produces it)
+  - spec/retrieval-provider/conformance/052-embed-openai-dimensions-collision.md and
+    054-embed-cohere-declared-field-collisions.md (their notes say clause (b) manages a field while the
+    mapping produces it)
   - spec/observability/conformance/023-langfuse-generation-rendering.{yaml,md},
     117-otel-langfuse-atomic-under-stream.yaml,
     123-langfuse-failed-generation-renders-output-usage-finish-reason.{yaml,md} and
@@ -427,19 +433,21 @@ message, the directive MUST go in a text block of its own at the end of the `sys
 caller's blocks, with no `cache_control`. So it never goes into a caller's block or comes before a marked
 one. That block's text SHOULD begin with `\n\n`, the separator between the caller's blocks, so the
 directive does not run into the last system message's text. When the place the directive would otherwise
-go is inside a marked message, as when the last message is a marked `user` message, it MUST go in
-`system`, which every request can carry. The elements the caller marked then go out as they would without the
-fallback, and the prefix a marked system message caches is the one the caller built. §8.1.5.1 gets a rule
-of its own (above).
+go is inside a marked message, as when an implementation that extends the last message finds a marked
+`user` message there, it MUST go in `system`, which every request can carry. A directive in a message of
+its own after a marked message is not inside it, so this rule does not move it. The elements the caller
+marked then go out as they would without the fallback, and the prefix a marked system message caches is
+the one the caller built. §8.1.5.1 gets a rule of its own (above).
 
 **The breakpoint limit.** Anthropic accepts at most four breakpoints per request, and automatic caching
 takes one of them. The mapping counts the `cache_control` entries it would send for markers, plus one when
 `prompt_cache.automatic` is `true`, and MUST reject a request whose count exceeds four before sending, with
 `provider_invalid_request`. A top-level `cache_control` supplied through extras is not counted: the mapping
-does not interpret an extras value, and Anthropic decides what it does with it. The count is of entries, not markers: markers merged onto one element count
-once, and a marker that lands nowhere counts zero. Anthropic's other limits stay with Anthropic and map by §8.2.3, among them its
-rule that a longer-lived breakpoint precede a shorter one and its rule that, with automatic caching, an
-explicit breakpoint on the last block carry the automatic one's `ttl`.
+does not interpret an extras value, and Anthropic decides what it does with it. The count is of entries,
+not markers: markers merged onto one element count once, and a marker that lands nowhere counts zero.
+Anthropic's other limits stay with Anthropic and map by §8.2.3, among them its rule that a longer-lived
+breakpoint precede a shorter one and its rule that, with automatic caching, an explicit breakpoint on the
+last block carry the automatic one's `ttl`.
 
 **Usage.** §8.2.2's `usage` bullet changes to:
 
@@ -450,8 +458,8 @@ explicit breakpoint on the last block carry the automatic one's `ttl`.
 >   `cache_creation_input_tokens`, each when present; `0` is a reported zero.
 > - Anthropic types both cache counters as a number or `null`. A cache counter whose value is `null` is
 >   treated as not carried: it adds nothing to `prompt_tokens` and leaves its §6 field absent.
-> - `usage.cache_creation_long_ttl_tokens` ← `cache_creation.ephemeral_1h_input_tokens` when the
->   `cache_creation` object is present; absent when the object is absent or `null`.
+> - `usage.cache_creation_long_ttl_tokens` ← `cache_creation.ephemeral_1h_input_tokens` when present;
+>   absent when it or the `cache_creation` object is absent or `null`.
 > - `usage.completion_tokens` ← `output_tokens`, and `usage.total_tokens` ← `prompt_tokens` +
 >   `completion_tokens`, as today.
 
@@ -680,8 +688,9 @@ whole of `system`, or of `messages` when the directive is there, would also fix 
 §5.16's count rule gains it: when `expected_wire_request_at` is written, `expected_wire_request_count`
 MUST agree with it, as with the other two forms. §8.4's exact positions gain the values it asserts,
 beside the wire request bodies. Fixtures 109, 115 and 118 use it. The two placement rules above are what let
-them assert positions: on §8.1 the directive's own message goes directly after the last marked system
-message, and on §8.2 it goes in `system`, after the caller's blocks.
+109 and 118 assert positions: on §8.1 the directive's own message goes directly after the last marked system
+message, and on §8.2 it goes in `system`, after the caller's blocks. Fixture 115 uses it to assert Gemini's
+signed block.
 
 ### prompt-management §3 and harness-chat §3
 
@@ -693,8 +702,8 @@ the request, and cache markers in prompt templates are out of scope (below). So 
 
 harness-chat §3 says a `ChatMessage` mirrors llm-provider §3's message shape unchanged, and lists its
 fields. Its table gains `cache_breakpoint`, which a `ChatMessage` carries as it carries the other fields. A
-marker kept in a conversation's history counts on every call that sends the history, so on §8.2 a history
-with more than four breakpoints is rejected before sending.
+marker kept in a conversation's history is sent on every call that sends the history, so on §8.2 it enters
+§8.2.1's breakpoint count on each of those calls.
 
 ### Vendor facts
 
@@ -865,10 +874,10 @@ them with a separator changes its wire bytes for an `assistant` message with mor
 block.
 
 Of the conformance changes, the harness's `mapping` key and `expected_wire_request_at` are additive, and
-`calls_llm.tools` gains a definition for a key fixtures already use. Five changes are visible to an
+`calls_llm.tools` gains a definition for a key fixtures already use. Four changes are visible to an
 adapter: fixture 040's predicate is renamed, fixture 061's tool moves to the §4 form, five Langfuse fixtures
-assert `usageDetails` where they asserted `usage`, the four named predicates of 123 and 148 read
-`usageDetails`, and fixture 090 asserts `cache_creation_long_ttl_tokens` absent.
+assert `usageDetails` where they asserted `usage`, and the four named predicates of 123 and 148 read
+`usageDetails`.
 
 ## Alternatives considered
 
