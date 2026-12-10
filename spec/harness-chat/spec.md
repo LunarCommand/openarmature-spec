@@ -93,7 +93,7 @@ A `ChatMessage` mirrors the llm-provider §3 message shape unchanged. The fields
 | `content` | conditional | Per llm-provider §3's per-role constraints (a non-empty string OR a non-empty ordered sequence of content blocks per llm-provider §3.1 — `text` / `image` / `thinking` / `redacted_thinking`; `content` MAY be empty on `assistant` messages with non-empty `tool_calls`). |
 | `tool_calls` | only on `assistant` | Ordered list of `ToolCall` records per llm-provider §3 (top-level message field — NOT a content-block type). |
 | `tool_call_id` | required on `tool` | The `id` of the matching `assistant` tool call. |
-| `cache_breakpoint` | optional | A cache breakpoint marker per llm-provider §3, carried like the other fields. A marker in a conversation's history counts on every call that sends the history, so an Anthropic call carrying more than four breakpoints is rejected (llm-provider §8.2.1). |
+| `cache_breakpoint` | optional | A cache breakpoint marker per llm-provider §3, carried like the other fields. A marker kept in a conversation's history is sent on every call that sends the history, so on an Anthropic call it enters llm-provider §8.2.1's breakpoint count. |
 
 Per-role constraints, validation timing, and `ToolCall` shape follow llm-provider §3 verbatim.
 Tool calls are top-level message fields (assistant messages with `tool_calls` populated); tool
@@ -509,4 +509,4 @@ non-deterministic message-interleaving in history.
 - created by [proposal 0056](../../proposals/0056-harness-chat.md)
 - §5's `send()` and §9's `send_streaming()` signatures are fenced as plain text rather than Python. No behavior change; spec v0.120.1 (clarification, no proposal)
 - §4, §5.2, §8.1, §8.2 and §12 use language-neutral notation. `list[ChatMessage]` becomes `list<ChatMessage>` and keyword arguments are written `name: value`. No behavior change; spec v0.120.2 (clarification, no proposal)
-- §3's `ChatMessage` table lists `cache_breakpoint`, the cache breakpoint marker llm-provider §3 adds to a message, which a `ChatMessage` carries as it mirrors that shape unchanged by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
+- §3's `ChatMessage` table lists `cache_breakpoint`, the cache breakpoint marker llm-provider §3 adds to a message, which a `ChatMessage` carries as it mirrors that shape unchanged, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)

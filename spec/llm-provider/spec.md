@@ -1667,10 +1667,11 @@ when the breakpoint has no class.
   takes one of them. The mapping counts the `cache_control` entries it would send for markers, plus one
   when `prompt_cache.automatic` is `true`, and MUST reject a request whose count exceeds four before
   sending, with `provider_invalid_request` (§7). A top-level `cache_control` supplied through extras is not
-  counted: the mapping does not interpret an extras value, and Anthropic decides what it does with it. The count is of entries, not markers: markers merged onto one element
-  count once, and a marker that lands nowhere counts zero. Anthropic's other limits stay with Anthropic and
-  map by §8.2.3, among them its rule that a longer-lived breakpoint precede a shorter one and its rule
-  that, with automatic caching, an explicit breakpoint on the last block carry the automatic one's `ttl`.
+  counted: the mapping does not interpret an extras value, and Anthropic decides what it does with it. The
+  count is of entries, not markers: markers merged onto one element count once, and a marker that lands
+  nowhere counts zero. Anthropic's other limits stay with Anthropic and map by §8.2.3, among them its rule
+  that a longer-lived breakpoint precede a shorter one and its rule that, with automatic caching, an
+  explicit breakpoint on the last block carry the automatic one's `ttl`.
 
 **Wire-byte stability** (per §8 framing). The §8.2 mapping implementation applies the intra-impl
 wire-byte stability rule to its outputs. Specifically: `system` extraction concatenates with a
@@ -1882,10 +1883,11 @@ caller marked a system message, the directive MUST go in a text block of its own
 `system` array (§8.2.1 *Cache breakpoints*), after the caller's blocks, with no `cache_control`, so it never
 goes into a caller's block or comes before a marked one. That block's text SHOULD begin with `\n\n`, the
 separator between the caller's blocks, so the directive does not run into the last system message's text.
-When the place the directive would otherwise go is inside a marked message, as when the last message is a
-marked `user` message, it MUST go in `system`, which every request can carry. The elements the caller
-marked then go out as they would without the fallback, and the prefix a marked system message caches is
-the one the caller built. §8.1.5.1 has a rule of its own for §8.1.
+When the place the directive would otherwise go is inside a marked message, as when an implementation that
+extends the last message finds a marked `user` message there, it MUST go in `system`, which every request
+can carry. A directive in a message of its own after a marked message is not inside it, so this rule does
+not move it. The elements the caller marked then go out as they would without the fallback, and the prefix
+a marked system message caches is the one the caller built. §8.1.5.1 has a rule of its own for §8.1.
 
 #### 8.2.6 Streaming
 
@@ -2051,7 +2053,7 @@ caching*, below):
 `max_tokens` is optional for Gemini (server default applies when
 absent) — unlike Anthropic, no required-field validation.
 
-All seven declared fields above map to `generationConfig`:
+All seven declared sampling fields above map to `generationConfig`:
 Gemini's `GenerationConfig` carries `seed`, `frequencyPenalty`, and
 `presencePenalty` alongside `temperature` / `topP` / `maxOutputTokens` /
 `stopSequences`. So, like the §8.1 OpenAI mapping (and unlike §8.2
