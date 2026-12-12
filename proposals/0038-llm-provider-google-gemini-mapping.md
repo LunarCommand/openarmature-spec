@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-05-27
+- **Accepted:** 2026-05-29
 - **Targets:** spec/llm-provider/spec.md (new §8.3 *Google Gemini mapping* subsection following the §8.X template; §3 *Message shape* extended so `TextBlock` and `ToolCall` carry an optional opaque `signature` field — a provider round-trip token mirroring `ThinkingBlock.signature`, for providers whose reasoning-continuity signatures attach to non-thinking parts; §3 reasoning-block round-trip rule generalized to single-provider scope; `ThinkingBlock.signature` relaxed from required to optional); spec/llm-provider/conformance/ (new fixtures `044-053` covering the Gemini mapping rows, the thought-summary / thought-signature round-trip, and the cross-provider signature-strip rule).
 - **Related:** 0037 (Anthropic Messages mapping — introduced `ThinkingBlock`/`RedactedThinkingBlock`, the `tool` role bidirectional-translation pattern, and the §8.1 strip-on-send rule this proposal builds on and generalizes; **0038 depends on 0037 being accepted first**), 0006 (llm-provider core + §8.1 OpenAI mapping), 0015 (multimodal images — §3.1 content-block shape), 0016 (structured output — §6 `response_schema`), 0025 (tool_choice — §5 parameter), 0026 (§8.X subsection template), 0032 (RuntimeConfig declared fields)
 - **Supersedes:**

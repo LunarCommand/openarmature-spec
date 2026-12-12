@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-11-14
+- **Accepted:** 2026-11-17
 - **Targets:**
   - spec/llm-provider/spec.md: modifies §3 (an assistant message in a `Response` MAY have empty content when
     its `finish_reason` is `"content_filter"`, `"length"` or `"error"`; a request may not send one); modifies
