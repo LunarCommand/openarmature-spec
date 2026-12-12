@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-11-17
+- **Accepted:** 2026-12-12
 - **Targets:**
   - spec/llm-provider/spec.md: modifies §3 (a message MAY carry a `cache_breakpoint` marker, which lands on the
     last element the mapping sends for the message that can carry it; markers on one element make one
@@ -273,7 +274,7 @@ when a message is marked, and the positions are recorded by `cache_breakpoints` 
 
 ### llm-provider §6: `usage.prompt_tokens`
 
-The §6 `usage` description gains one sentence:
+The §6 `usage` description gains two sentences:
 
 > `prompt_tokens` counts every input token the call sent, including tokens read from a cache and tokens
 > written to one. `cached_tokens` and `cache_creation_tokens` break out those two parts, so each is at most
@@ -293,6 +294,12 @@ The record gains one optional field, `cache_creation_long_ttl_tokens`:
 > class, so it is at most `cache_creation_tokens`. It is absent when the provider does not report its cache
 > writes by lifetime, and `0` is a reported zero. A malformed value is not reported (§7 *Malformed usage
 > counter*).
+
+Both bounds describe a consistent provider report, and the row says so:
+
+> These bounds hold for a consistent provider report. A mapping does not clamp, adjust or reject a
+> well-formed counter because the provider's counts break one; observability §8.4.3 says what the Langfuse
+> mapping does with such counts.
 
 A long-lived write costs more than a short one: 2× the input price against 1.25× on Anthropic, and 2.5×
 against 1.25× on OpenAI. A total alone cannot be priced, so a cost tool needs the split. One field is enough,
