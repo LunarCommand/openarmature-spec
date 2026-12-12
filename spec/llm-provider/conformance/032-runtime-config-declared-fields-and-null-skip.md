@@ -8,7 +8,7 @@ are omitted from the wire body per §6's null-skip contract.
 
 **Spec sections exercised:**
 
-- §6 RuntimeConfig declared-fields table — all seven declared fields are recognized at the API
+- §6 RuntimeConfig declared-fields table — all seven declared sampling fields are recognized at the API
   boundary.
 - §6 extras-pass-through contract: `repetition_penalty: 1.05` (undeclared) reaches the wire body
   untouched.
@@ -20,7 +20,7 @@ are omitted from the wire body per §6's null-skip contract.
 
 **Cases:**
 
-1. `all_declared_fields_plus_extra` — all seven declared fields set + one undeclared field
+1. `all_declared_fields_plus_extra` — all seven declared sampling fields set + one undeclared field
    (`repetition_penalty: 1.05`). Verifies every declared field reaches the wire body under the
    right key, `stop_sequences` becomes `stop` on the wire (and `stop_sequences` is NOT present),
    and `repetition_penalty` lands at the request-body root.
@@ -37,7 +37,7 @@ are omitted from the wire body per §6's null-skip contract.
 
 **What passes:**
 
-- Case 1: outbound wire body contains all seven declared-field values at the expected keys,
+- Case 1: outbound wire body contains all seven declared sampling-field values at the expected keys,
   `stop` instead of `stop_sequences`, and `repetition_penalty` at the root.
 - Case 2: outbound wire body has only `temperature`, `max_tokens`, `model`, `messages`. No
   `top_p` / `seed` / `frequency_penalty` / `presence_penalty` / `stop` / `stop_sequences`

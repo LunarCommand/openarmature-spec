@@ -1,10 +1,9 @@
-# observability §8.4.3 (proposal 0101): the bundled Langfuse observer's
-# Generation OMITS a not-reported counter from its fixed `generation.usage`
-# record. Unlike the Embedding / Retriever observations' open `usageDetails`
-# map (which already omits a not-reported figure), the Generation's `usage`
-# maps the three LLM counters to a fixed Usage record (input / output / total)
-# and carried NO per-counter null guard before this proposal. §8.4.3 now omits
-# each `generation.usage` field whose source counter is not reported.
+# observability §8.4.3 (proposals 0101 and 0129): the bundled Langfuse
+# observer's Generation OMITS a not-reported counter from its usage map,
+# `generation.usageDetails`, as the Embedding / Retriever observations'
+# `usageDetails` already omit a not-reported figure. The Generation's usage
+# carried NO per-counter null guard before proposal 0101. §8.4.3 now omits
+# each `generation.usageDetails` key whose source counter is not reported.
 #
 # Mock usage {prompt_tokens: null, completion_tokens: 5, total_tokens: 15} —
 # the {null, 5, 15} record of 0101 (malformed prompt_tokens nulled per
@@ -15,8 +14,8 @@
 #
 # The Langfuse Generation is the fourth LLM usage surface (span, histogram,
 # budget are 147); this closes the leak on it. Counterpart to 023 (which
-# populates generation.usage {input, output, total} when all counters are
-# sound) and 140 (the Embedding usageDetails omit precedent this cites).
+# populates generation.usageDetails {input, output, total} when all counters
+# are sound) and 140 (the Embedding usageDetails omit precedent this cites).
 
 cases:
   - name: generation_usage_omits_input_when_prompt_tokens_null
@@ -24,9 +23,9 @@ cases:
       Single successful LLM call, Langfuse observer with
       disable_provider_payload: false. The mock returns usage {prompt_tokens:
       null, completion_tokens: 5, total_tokens: 15}. The Generation's
-      generation.usage MUST carry output = 5 and total = 15 but MUST NOT carry
-      an `input` field (prompt_tokens not reported — §8.4.3). The rest of the
-      Generation (model, output, metadata, DEFAULT level) is unaffected.
+      generation.usageDetails MUST carry output = 5 and total = 15 but MUST
+      NOT carry an `input` key (prompt_tokens not reported, §8.4.3). The rest
+      of the Generation (model, output, metadata, DEFAULT level) is unaffected.
     state:
       fields:
         msg:
@@ -52,7 +51,7 @@ cases:
           choices:
             - {index: 0, message: {role: assistant, content: "hello back"}, finish_reason: stop}
           # {null, 5, 15}: prompt_tokens not reported -> `input` omitted from
-          # generation.usage; output / total present.
+          # generation.usageDetails; output / total present.
           usage: {prompt_tokens: null, completion_tokens: 5, total_tokens: 15}
     langfuse_observer:
       disable_provider_payload: false
@@ -67,13 +66,13 @@ cases:
                 name: "openarmature.llm.complete"
                 model: "test-model"
                 # `input` OMITTED (prompt_tokens not reported, §8.4.3); output
-                # and total present. usage matches by the keys it names, so the
-                # omission is asserted by usage_absent_keys (as 140 asserts its
-                # usageDetails omission).
-                usage:
+                # and total present. usageDetails matches by the keys it names,
+                # so the omission is asserted by usageDetails_absent_keys, as
+                # 140 asserts its omission.
+                usageDetails:
                   output: 5
                   total: 15
-                usage_absent_keys: [input]
+                usageDetails_absent_keys: [input]
                 metadata:
                   finish_reason: "stop"
                   system: "openai"
@@ -83,5 +82,7 @@ cases:
                 output: "hello back"
                 children: []
       invariants:
+        # "usage" in these names is the token counts, read from
+        # generation.usageDetails.
         generation_usage_input_omitted_when_prompt_tokens_null: true
         generation_usage_output_and_total_present_when_sound: true

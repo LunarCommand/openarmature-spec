@@ -2,7 +2,7 @@
 
 Pins the retrieval same-name declared-field realization arm of §6 clause (b) (inherited via §10) — the analogue
 of the llm `temperature` collision (fixture 075). §8.3 realizes the declared `dimensions` as the wire
-`dimensions` field (same name); while the caller sets it the wire key is a **managed non-additive scalar**: a
+`dimensions` field (same name); while the mapping produces it the wire key is a **managed non-additive scalar**: a
 conflicting extras `dimensions` is rejected pre-send, a matching one is a no-op. This exercises §10's reconciled
 clause — a key whose *name* matches a declared field's wire realization may appear in the extras bag as an
 undeclared colliding key.

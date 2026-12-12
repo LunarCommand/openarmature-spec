@@ -1,0 +1,802 @@
+# Anthropic cache breakpoints: llm-provider §8.2.1 *Cache breakpoints*,
+# §8.2.1.1, §8.2.5.1 and §3 *Cache breakpoints* (proposal 0129).
+#
+# A cache_breakpoint marker realizes as `cache_control: {type: "ephemeral",
+# ttl?}` on the element it marks: a Tool on its `tools` entry, a text or
+# image block on its content block, a `tool` message on its `tool_result`
+# block, and a `system` message on its own block in the `system` array. A
+# marked `user` or `assistant` message takes it on the last block of its wire
+# content that can carry it: its content blocks after the §3.1.7 strip and
+# drop, then one `tool_use` block per tool call, skipping thinking and
+# redacted-thinking blocks. A marked message with non-empty string content
+# goes out as a one-block array; an unmarked one keeps the string form.
+#
+# A marker's lifetime class is its own `ttl`, else the call's
+# `prompt_cache.ttl`. Markers that land on one element make one breakpoint
+# with the longest class any of them has, and no `ttl` when none has one.
+#
+# When any system message is marked, `system` goes out as one text block per
+# system message; every block but the last ends with "\n\n". With no marked
+# system message, or a `null` marker, `system` stays a string.
+#
+# No case carries more than four markers, so §8.2.1's breakpoint limit never
+# applies here (fixture 110 covers it). Every case but the last three
+# asserts its whole request body, which is exact (conformance-adapter §8.4).
+#
+# The last three cases run the prompt-augmentation fallback for every
+# adapter. The mock's capability metadata says the model lacks native
+# structured output, and the call passes its own tool, so tool coercion is
+# unavailable (§8.2.5.1). `expected_wire_request_absent_keys: [output_config,
+# tool_choice]` shows that neither the native path nor coercion ran. The
+# directive's text is the implementation's own, so `expected_wire_request_at`
+# (conformance-adapter §5.16) asserts only named elements: the marked block
+# or message, case 19's unmarked block, the type of case 18's directive
+# block, and the message list in cases 18 and 19. None asserts the
+# directive's text.
+#
+# `mapping: anthropic` and `mock_provider.capabilities` are defined in
+# fixture 001's harness note.
+
+mapping: anthropic
+
+cases:
+  - name: markers_on_tool_system_user_message_and_text_block
+    description: |
+      A call with prompt_cache {ttl: "long"} marks its Tool and its system
+      message with no ttl, and a string-content user message and a text
+      block with ttl "short". The first two take the call's class ("1h");
+      the last two keep their own ("5m"). The marked user message goes out
+      as a one-block array, and the unmarked assistant message keeps its
+      string form. No top-level cache_control is sent.
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You answer policy questions.", cache_breakpoint: {}}
+        - {role: user, content: "Here is the policy text.", cache_breakpoint: {ttl: "short"}}
+        - {role: assistant, content: "Ready."}
+        - role: user
+          content:
+            - {type: text, text: "What does section 4 say?", cache_breakpoint: {ttl: "short"}}
+      tools:
+        - name: lookup_policy
+          description: "Look up a policy section."
+          parameters:
+            type: object
+            properties:
+              section: {type: string}
+            required: [section]
+          cache_breakpoint: {}
+      config:
+        max_tokens: 64
+        prompt_cache: {ttl: "long"}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      system:
+        - {type: text, text: "You answer policy questions.", cache_control: {type: ephemeral, ttl: "1h"}}
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Here is the policy text.", cache_control: {type: ephemeral, ttl: "5m"}}
+        - {role: assistant, content: "Ready."}
+        - role: user
+          content:
+            - {type: text, text: "What does section 4 say?", cache_control: {type: ephemeral, ttl: "5m"}}
+      tools:
+        - name: lookup_policy
+          description: "Look up a policy section."
+          input_schema:
+            type: object
+            properties:
+              section: {type: string}
+            required: [section]
+          cache_control: {type: ephemeral, ttl: "1h"}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109a, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: marker_on_tool_message
+    description: |
+      A marked tool message. Its tool_result block, in the user message the
+      tool messages collapse into, carries cache_control.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Weather in SF?"}
+        - role: assistant
+          tool_calls:
+            - {id: toolu_sf, name: get_weather, arguments: {location: "SF"}}
+        - {role: tool, tool_call_id: toolu_sf, content: "72F sunny", cache_breakpoint: {}}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          parameters:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - {role: user, content: "Weather in SF?"}
+        - role: assistant
+          content:
+            - {type: tool_use, id: toolu_sf, name: get_weather, input: {location: "SF"}}
+        - role: user
+          content:
+            - {type: tool_result, tool_use_id: toolu_sf, content: "72F sunny", cache_control: {type: ephemeral}}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          input_schema:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109b, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: assistant_ending_in_thinking_block_marks_last_text_block
+    description: |
+      A marked assistant message holding two text blocks and then a
+      thinking block. A thinking block cannot carry cache_control, so the
+      breakpoint lands on the last text block. The thinking block is sent
+      unchanged.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "What is 6 times 7?"}
+        - role: assistant
+          content:
+            - {type: text, text: "Step one is done."}
+            - {type: text, text: "The answer is 42."}
+            - {type: thinking, text: "Check the product once more.", signature: "sig-109c"}
+          cache_breakpoint: {}
+        - {role: user, content: "Show the steps."}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - {role: user, content: "What is 6 times 7?"}
+        - role: assistant
+          content:
+            - {type: text, text: "Step one is done."}
+            - {type: text, text: "The answer is 42.", cache_control: {type: ephemeral}}
+            - {type: thinking, thinking: "Check the product once more.", signature: "sig-109c"}
+        - {role: user, content: "Show the steps."}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109c, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: assistant_ending_in_redacted_thinking_block_marks_last_text_block
+    description: |
+      The same with a redacted-thinking block last. The breakpoint lands on
+      the last text block, and the redacted-thinking block is sent
+      unchanged.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "What is 6 times 7?"}
+        - role: assistant
+          content:
+            - {type: text, text: "Step one is done."}
+            - {type: text, text: "The answer is 42."}
+            - {type: redacted_thinking, data: "redacted-109d"}
+          cache_breakpoint: {}
+        - {role: user, content: "Show the steps."}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - {role: user, content: "What is 6 times 7?"}
+        - role: assistant
+          content:
+            - {type: text, text: "Step one is done."}
+            - {type: text, text: "The answer is 42.", cache_control: {type: ephemeral}}
+            - {type: redacted_thinking, data: "redacted-109d"}
+        - {role: user, content: "Show the steps."}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109d, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: assistant_string_content_two_tool_calls_marks_second_tool_use
+    description: |
+      A marked assistant message with string content and two tool calls.
+      Its wire content is a text block and then two tool_use blocks, and the
+      breakpoint lands on the second tool_use block.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Weather in SF and LA?"}
+        - role: assistant
+          content: "Checking both."
+          tool_calls:
+            - {id: toolu_sf, name: get_weather, arguments: {location: "SF"}}
+            - {id: toolu_la, name: get_weather, arguments: {location: "LA"}}
+          cache_breakpoint: {}
+        - {role: tool, tool_call_id: toolu_sf, content: "72F sunny"}
+        - {role: tool, tool_call_id: toolu_la, content: "80F clear"}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          parameters:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - {role: user, content: "Weather in SF and LA?"}
+        - role: assistant
+          content:
+            - {type: text, text: "Checking both."}
+            - {type: tool_use, id: toolu_sf, name: get_weather, input: {location: "SF"}}
+            - {type: tool_use, id: toolu_la, name: get_weather, input: {location: "LA"}, cache_control: {type: ephemeral}}
+        - role: user
+          content:
+            - {type: tool_result, tool_use_id: toolu_sf, content: "72F sunny"}
+            - {type: tool_result, tool_use_id: toolu_la, content: "80F clear"}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          input_schema:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109e, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: assistant_thinking_text_two_tool_calls_marks_second_tool_use
+    description: |
+      The same with content [thinking, text]. The breakpoint still lands on
+      the second tool_use block, whatever the content holds.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Weather in SF and LA?"}
+        - role: assistant
+          content:
+            - {type: thinking, text: "Two cities, two lookups.", signature: "sig-109f"}
+            - {type: text, text: "Checking both."}
+          tool_calls:
+            - {id: toolu_sf, name: get_weather, arguments: {location: "SF"}}
+            - {id: toolu_la, name: get_weather, arguments: {location: "LA"}}
+          cache_breakpoint: {}
+        - {role: tool, tool_call_id: toolu_sf, content: "72F sunny"}
+        - {role: tool, tool_call_id: toolu_la, content: "80F clear"}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          parameters:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - {role: user, content: "Weather in SF and LA?"}
+        - role: assistant
+          content:
+            - {type: thinking, thinking: "Two cities, two lookups.", signature: "sig-109f"}
+            - {type: text, text: "Checking both."}
+            - {type: tool_use, id: toolu_sf, name: get_weather, input: {location: "SF"}}
+            - {type: tool_use, id: toolu_la, name: get_weather, input: {location: "LA"}, cache_control: {type: ephemeral}}
+        - role: user
+          content:
+            - {type: tool_result, tool_use_id: toolu_sf, content: "72F sunny"}
+            - {type: tool_result, tool_use_id: toolu_la, content: "80F clear"}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          input_schema:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109f, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: tool_call_only_assistant_marks_second_tool_use
+    description: |
+      A marked tool-call-only assistant message with content "" and two tool
+      calls. Empty content adds no block, so the wire content is the two
+      tool_use blocks, and the breakpoint lands on the second.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Weather in SF and LA?"}
+        - role: assistant
+          content: ""
+          tool_calls:
+            - {id: toolu_sf, name: get_weather, arguments: {location: "SF"}}
+            - {id: toolu_la, name: get_weather, arguments: {location: "LA"}}
+          cache_breakpoint: {}
+        - {role: tool, tool_call_id: toolu_sf, content: "72F sunny"}
+        - {role: tool, tool_call_id: toolu_la, content: "80F clear"}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          parameters:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - {role: user, content: "Weather in SF and LA?"}
+        - role: assistant
+          content:
+            - {type: tool_use, id: toolu_sf, name: get_weather, input: {location: "SF"}}
+            - {type: tool_use, id: toolu_la, name: get_weather, input: {location: "LA"}, cache_control: {type: ephemeral}}
+        - role: user
+          content:
+            - {type: tool_result, tool_use_id: toolu_sf, content: "72F sunny"}
+            - {type: tool_result, tool_use_id: toolu_la, content: "80F clear"}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          input_schema:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109g, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: user_text_then_image_marks_image_block
+    description: |
+      A marked user message holding a text block and then an image block.
+      The breakpoint lands on the image block, the message's last.
+    call:
+      operation: complete
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Describe this image."}
+            - type: image
+              source: {type: url, url: "https://example.com/cat.png"}
+          cache_breakpoint: {}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Describe this image."}
+            - type: image
+              source: {type: url, url: "https://example.com/cat.png"}
+              cache_control: {type: ephemeral}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109h, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: assistant_signed_empty_text_dropped_marks_text_a
+    description: |
+      A marked assistant message [text "a", text "" signed]. The drop
+      removes the signed empty block (§3.1.7), so the breakpoint lands on
+      "a".
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Run the check."}
+        - role: assistant
+          content:
+            - {type: text, text: "a"}
+            - {type: text, text: "", signature: "sig-g-empty"}
+          cache_breakpoint: {}
+        - {role: user, content: "Thanks."}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - {role: user, content: "Run the check."}
+        - role: assistant
+          content:
+            - {type: text, text: "a", cache_control: {type: ephemeral}}
+        - {role: user, content: "Thanks."}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109i, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: merged_message_short_block_long_gives_1h
+    description: |
+      A user message marked {ttl: "short"} whose last block is marked
+      {ttl: "long"}. Both markers land on that block and make one
+      cache_control with the longer class, "1h".
+    call:
+      operation: complete
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_breakpoint: {ttl: "long"}}
+          cache_breakpoint: {ttl: "short"}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_control: {type: ephemeral, ttl: "1h"}}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109j, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: merged_message_long_block_short_gives_1h
+    description: |
+      The other orientation: the message marked {ttl: "long"} and its last
+      block {ttl: "short"}. The one cache_control still carries "1h".
+    call:
+      operation: complete
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_breakpoint: {ttl: "short"}}
+          cache_breakpoint: {ttl: "long"}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_control: {type: ephemeral, ttl: "1h"}}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109k, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: merged_short_and_no_class_gives_5m
+    description: |
+      A call with no prompt_cache. The message is marked {ttl: "short"} and
+      its last block {} with no class. The breakpoint takes the one class
+      present, "5m".
+    call:
+      operation: complete
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_breakpoint: {}}
+          cache_breakpoint: {ttl: "short"}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_control: {type: ephemeral, ttl: "5m"}}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109l, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: merged_no_class_markers_give_no_ttl
+    description: |
+      A call with no prompt_cache. The message and its last block are both
+      marked {} with no class, so the one breakpoint is {type: "ephemeral"}
+      alone and the provider's default lifetime applies.
+    call:
+      operation: complete
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_breakpoint: {}}
+          cache_breakpoint: {}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_control: {type: ephemeral}}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109m, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: merged_no_class_and_short_with_call_long_gives_1h
+    description: |
+      A call with prompt_cache {ttl: "long"}. The message is marked {} with
+      no ttl of its own, so its class is the call's, long; its last block is
+      marked {ttl: "short"}. The one cache_control carries "1h", the longest
+      class once each marker's class is resolved.
+    call:
+      operation: complete
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_breakpoint: {ttl: "short"}}
+          cache_breakpoint: {}
+      config:
+        max_tokens: 64
+        prompt_cache: {ttl: "long"}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Background notes."}
+            - {type: text, text: "What changed?", cache_control: {type: ephemeral, ttl: "1h"}}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109t, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: first_of_two_system_messages_marked_sends_two_blocks
+    description: |
+      Two system messages, only the first marked. `system` goes out as two
+      text blocks: the first holds its text plus "\n\n" and carries
+      cache_control, and the second holds its text alone.
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You are terse.", cache_breakpoint: {}}
+        - {role: system, content: "Today is Monday."}
+        - {role: user, content: "hi"}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      system:
+        - {type: text, text: "You are terse.\n\n", cache_control: {type: ephemeral}}
+        - {type: text, text: "Today is Monday."}
+      messages: [{role: user, content: "hi"}]
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109n, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: no_marked_system_message_keeps_system_string
+    description: |
+      Two unmarked system messages and a marked user message. No system
+      message is marked, so `system` is the joined string, though the
+      request carries a marker elsewhere.
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You are terse."}
+        - {role: system, content: "Today is Monday."}
+        - {role: user, content: "hi", cache_breakpoint: {}}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      system: "You are terse.\n\nToday is Monday."
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "hi", cache_control: {type: ephemeral}}
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109o, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: null_system_marker_keeps_system_string
+    description: |
+      A system message whose cache_breakpoint is null. A null marker is no
+      marker, so `system` is a string and the request is the unmarked one.
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You are terse.", cache_breakpoint: null}
+        - {role: user, content: "hi"}
+      config: {max_tokens: 64}
+    expected_wire_request:
+      model: claude-test
+      max_tokens: 64
+      system: "You are terse."
+      messages: [{role: user, content: "hi"}]
+    mock_provider:
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109p, model: claude-test, role: assistant, content: [{type: text, text: "ok"}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 30, output_tokens: 1}}
+    expected:
+      response: {finish_reason: stop}
+
+  - name: prompt_augmentation_marked_system_message
+    description: |
+      Every adapter. The model lacks native structured output and the call
+      passes its own tool, so the mapping takes prompt augmentation. A
+      marked system message is followed by a user message. The marked block
+      is system[0], exactly, system[1] is a text block, and the message list
+      is the caller's, exactly, so the directive is in a block of its own,
+      not in the marked block or the message list.
+    mock_provider:
+      capabilities:
+        supports_native_structured_output: false
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109q, model: claude-test, role: assistant, content: [{type: text, text: '{"value":42}'}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 60, output_tokens: 4}}
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You are terse.", cache_breakpoint: {}}
+        - {role: user, content: "Generate."}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          parameters:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+      response_schema:
+        type: object
+        properties:
+          value: {type: integer}
+        required: [value]
+        additionalProperties: false
+      config: {max_tokens: 64}
+    expected_wire_request_absent_keys: [output_config, tool_choice]
+    expected_wire_request_at:
+      system[0]: {type: text, text: "You are terse.", cache_control: {type: ephemeral}}
+      system[1].type: text
+      messages: [{role: user, content: "Generate."}]
+    expected:
+      response:
+        finish_reason: stop
+        parsed: {value: 42}
+
+  - name: prompt_augmentation_marked_then_unmarked_system_message
+    description: |
+      Every adapter, on the same fallback path. A marked system message is
+      followed by an unmarked one and a user message. system[0] is the
+      marked block exactly, its text plus "\n\n" and cache_control, and
+      system[1] is the unmarked message's block exactly, with no separator
+      since it is the last system message. The message list is the
+      caller's, exactly. So the directive went after the caller's blocks,
+      not directly after the marked one.
+    mock_provider:
+      capabilities:
+        supports_native_structured_output: false
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109s, model: claude-test, role: assistant, content: [{type: text, text: '{"value":42}'}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 60, output_tokens: 4}}
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You are terse.", cache_breakpoint: {}}
+        - {role: system, content: "Today is Monday."}
+        - {role: user, content: "Generate."}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          parameters:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+      response_schema:
+        type: object
+        properties:
+          value: {type: integer}
+        required: [value]
+        additionalProperties: false
+      config: {max_tokens: 64}
+    expected_wire_request_absent_keys: [output_config, tool_choice]
+    expected_wire_request_at:
+      system[0]: {type: text, text: "You are terse.\n\n", cache_control: {type: ephemeral}}
+      system[1]: {type: text, text: "Today is Monday."}
+      messages: [{role: user, content: "Generate."}]
+    expected:
+      response:
+        finish_reason: stop
+        parsed: {value: 42}
+
+  - name: prompt_augmentation_marked_user_message
+    description: |
+      Every adapter, on the same fallback path. The only message is a marked
+      string-content user message. messages[0] is exactly that message as a
+      one-block array carrying cache_control, so the directive is not in the
+      marked message. The case does not assert where the directive went:
+      §8.2.5.1 allows `system` or a message of its own after the marked one,
+      and both leave the marked message as the caller built it.
+    mock_provider:
+      capabilities:
+        supports_native_structured_output: false
+      responses:
+        - status: 200
+          body: {type: message, id: msg_109r, model: claude-test, role: assistant, content: [{type: text, text: '{"value":42}'}], stop_reason: end_turn, stop_sequence: null, usage: {input_tokens: 60, output_tokens: 4}}
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Generate.", cache_breakpoint: {}}
+      tools:
+        - name: get_weather
+          description: "Get current weather for a location."
+          parameters:
+            type: object
+            properties:
+              location: {type: string}
+            required: [location]
+      response_schema:
+        type: object
+        properties:
+          value: {type: integer}
+        required: [value]
+        additionalProperties: false
+      config: {max_tokens: 64}
+    expected_wire_request_absent_keys: [output_config, tool_choice]
+    expected_wire_request_at:
+      messages[0]:
+        role: user
+        content:
+          - {type: text, text: "Generate.", cache_control: {type: ephemeral}}
+    expected:
+      response:
+        finish_reason: stop
+        parsed: {value: 42}

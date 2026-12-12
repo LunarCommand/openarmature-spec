@@ -7,7 +7,7 @@ to PromptResult unchanged.
 **Spec sections exercised:**
 
 - §3 — `Prompt.sampling` field shape (seven declared fields mirroring llm-provider §6
-  `RuntimeConfig` + extras mapping for vendor-specific keys).
+  `RuntimeConfig`'s sampling fields + extras mapping for vendor-specific keys).
 - §4 — `PromptResult.sampling` propagation from source `Prompt.sampling`.
 
 **Cases:**
@@ -27,7 +27,7 @@ to PromptResult unchanged.
 
 **What fails:**
 
-- Any of the seven declared fields is missing on Prompt.sampling — backend's sub-record
+- Any of the seven declared sampling fields is missing on Prompt.sampling — backend's sub-record
   construction didn't follow §3's shape.
 - `extras` contents are dropped or coerced (e.g., merged into the declared fields) —
   violates §3's "extras mapping for vendor-specific fields" rule.

@@ -40,7 +40,7 @@ isolated to the null `prompt_tokens`: the span still emits `gen_ai.usage.output_
 **Harness note.** The three-surface combination composes in one fixture because the default OTel observer
 (`span_tree`), `enable_metrics` (`metrics`), and a declared `token_budget` all coexist. The **Langfuse
 `Generation`** surface is the fourth LLM usage surface; it requires a separate observer configuration and
-is covered by fixture 148 (`generation.usage.input` omitted on the same null counter).
+is covered by fixture 148 (`generation.usageDetails.input` omitted on the same null counter).
 
 **What passes:**
 

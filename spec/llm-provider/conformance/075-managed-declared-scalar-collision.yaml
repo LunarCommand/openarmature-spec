@@ -3,9 +3,9 @@
 #
 # §6 clause (b) (proposal 0108): a wire field is managed not only when the
 # mapping sets it for its own correctness (0105) but also when it is the wire
-# realization of a declared RuntimeConfig field, while the caller sets it. The
-# scalar sampling fields (temperature / top_p / max_tokens / seed /
-# frequency_penalty / presence_penalty) are managed NON-ADDITIVE while set: a
+# realization of a declared RuntimeConfig field, while the mapping produces it.
+# The scalar sampling fields (temperature / top_p / max_tokens / seed /
+# frequency_penalty / presence_penalty) are managed NON-ADDITIVE while produced: a
 # matching extras value of the same wire name is a redundant no-op; a
 # CONFLICTING one is rejected pre-send provider_invalid_request. This closes the
 # silent double-set where an extras temperature would override the declared one.
@@ -32,7 +32,7 @@ cases:
       under the same name; the caller's extras `temperature` — an UNDECLARED
       key of that wire name — collides with it at the request-body root, and
       0.2 CONFLICTS with the declared 0.7. Per §6 clause (b) (temperature is a
-      managed declared-field realization while the caller sets it) on the
+      managed declared-field realization while the mapping produces it) on the
       reject arm, the mapping MUST raise provider_invalid_request at pre-send
       validation and MUST NOT issue any request: honoring 0.2 would silently
       override the caller's declared 0.7. The mapping MUST NOT silently drop

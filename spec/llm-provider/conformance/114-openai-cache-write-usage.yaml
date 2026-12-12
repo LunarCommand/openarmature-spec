@@ -1,0 +1,90 @@
+# OpenAI cache-write usage: llm-provider §6 `usage` and §8.1.2 (proposal
+# 0129).
+#
+# §8.1.2 maps usage.cache_creation_tokens from
+# usage.prompt_tokens_details.cache_write_tokens, with the reported-zero and
+# absent semantics of cached_tokens, so a reported 0 is 0. prompt_tokens maps
+# unchanged, since OpenAI's count already includes cached and written tokens.
+# Chat Completions usage does not split cache writes by lifetime, so
+# usage.cache_creation_long_ttl_tokens is left absent. The first case's call
+# asks for the long class, prompt_cache: {ttl: long} and a marked system
+# message, and the field is still absent: the mapping reports what the
+# provider reports and does not infer a split from the request.
+#
+# No `mapping` key: the §8.1 OpenAI-compatible mapping. The harness note is
+# fixture 001's header.
+
+cases:
+  - name: cache_read_and_write_reported
+    description: |
+      The response's usage carries prompt_tokens_details: {cached_tokens:
+      800, cache_write_tokens: 200}. Response.usage has cached_tokens: 800
+      and cache_creation_tokens: 200, prompt_tokens as sent, and no
+      cache_creation_long_ttl_tokens.
+    call:
+      operation: complete
+      messages:
+        - {role: system, content: "You are terse.", cache_breakpoint: {}}
+        - {role: user, content: "Summarize the handbook."}
+      config:
+        prompt_cache: {ttl: long}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-114-a
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage:
+              prompt_tokens: 1000
+              completion_tokens: 5
+              total_tokens: 1005
+              prompt_tokens_details: {cached_tokens: 800, cache_write_tokens: 200}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+        usage:
+          prompt_tokens: 1000
+          completion_tokens: 5
+          total_tokens: 1005
+          cached_tokens: 800
+          cache_creation_tokens: 200
+        usage_absent_keys: [cache_creation_long_ttl_tokens]
+
+  - name: cache_write_tokens_reported_zero
+    description: |
+      The response's usage carries prompt_tokens_details: {cached_tokens:
+      800, cache_write_tokens: 0}. A reported 0 is a reported zero, so
+      Response.usage has cache_creation_tokens: 0, not an absent field.
+    call:
+      operation: complete
+      messages:
+        - {role: user, content: "Summarize the handbook."}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-114-b
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices: [{index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}]
+            usage:
+              prompt_tokens: 1000
+              completion_tokens: 5
+              total_tokens: 1005
+              prompt_tokens_details: {cached_tokens: 800, cache_write_tokens: 0}
+    expected:
+      response:
+        message: {role: assistant, content: "Done.", tool_calls: null}
+        finish_reason: stop
+        usage:
+          prompt_tokens: 1000
+          completion_tokens: 5
+          total_tokens: 1005
+          cached_tokens: 800
+          cache_creation_tokens: 0
+        usage_absent_keys: [cache_creation_long_ttl_tokens]

@@ -101,7 +101,7 @@ cases:
               - type: generation
                 name: "openarmature.llm.complete"
                 model: "gpt-test"
-                usage:
+                usageDetails:
                   input: 9
                   output: 3
                   total: 12

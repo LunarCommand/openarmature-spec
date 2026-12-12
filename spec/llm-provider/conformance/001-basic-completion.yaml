@@ -13,6 +13,8 @@
 #   - The harness instantiates a mock provider for the mapping under test,
 #     preloaded with the responses in `mock_provider.responses`. Each
 #     request the implementation sends consumes one response, in order.
+#     In a `calls:` document the root list serves every call's requests in
+#     call order, and a call rejected before sending consumes none.
 #     `mock_provider.capabilities` is defined in conformance-adapter §5.11.
 #   - An empty `mock_provider.responses: []` is the pre-send-reject
 #     convention: the case expects the call to be rejected before sending,
@@ -88,8 +90,9 @@
 #     define `raw`.
 #   - `expected.raises` is defined in conformance-adapter §5.8.
 #   - The wire assertions (`expected_wire_request`,
-#     `expected_wire_request_includes`, `expected_wire_request_absent_keys`
-#     and `expected_wire_request_count`) are defined in conformance-adapter
+#     `expected_wire_request_includes`, `expected_wire_request_at`,
+#     `expected_wire_request_absent_keys` and `expected_wire_request_count`)
+#     are defined in conformance-adapter
 #     §5.16. That section also states the Gemini rules: under
 #     `mapping: gemini`, the wire `model` key is compared with the request
 #     URL's {model} path segment, and `expected_wire_url` compares the

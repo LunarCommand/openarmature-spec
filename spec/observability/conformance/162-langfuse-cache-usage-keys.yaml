@@ -1,0 +1,561 @@
+# observability §8.4.3 Langfuse usage keys for cache reads and writes
+# (proposal 0129).
+#
+# The Generation sends its usage as `usageDetails`, never as `usage`. Cache
+# reads go to `input_cache_read`, cache writes to `input_cache_creation`, and
+# writes made with the `long` lifetime class to `input_cache_creation_1h`.
+# `input` is `prompt_tokens` less the read and write counts, since Langfuse
+# prices each key as its own bucket. `total` is the provider's
+# `total_tokens`, never a sum of the keys. A key whose source counter is not
+# reported is omitted, a counter that is not reported subtracts nothing, and
+# a key whose subtraction comes out negative is omitted too. A reported zero
+# is sent as `0`.
+#
+# The LLM span carries the counts the keys come from: the §5.5 baseline
+# `openarmature.llm.usage.prompt_tokens` and the §5.5.3.1 cache attributes,
+# among them `openarmature.llm.cache_creation.long_ttl.input_tokens`. The
+# OpenAI cases come through llm-provider §8.1.2, which reads
+# `prompt_tokens_details.cached_tokens` and `cache_write_tokens` and never
+# reports a long-lifetime part, so every OpenAI case asserts that attribute
+# absent from the span and `input_cache_creation_1h` absent from the
+# Generation. The Anthropic cases come through §8.2.2, whose `prompt_tokens`
+# adds both cache counters to `input_tokens` and whose long part is
+# `cache_creation.ephemeral_1h_input_tokens`.
+#
+# Harness notes:
+#   - The OpenAI cases use the `mock_llm` list form, an OpenAI-compatible
+#     mock. The two Anthropic cases use the mapping form with `mapping:
+#     anthropic` (conformance-adapter §5.5), so their responses are Anthropic
+#     Messages bodies and their calls are bound to an Anthropic provider. They
+#     do not set `capabilities`. Their calls set `max_tokens`, which
+#     llm-provider §8.2.1 requires on every request.
+#   - The case with `prompt_cache` writes it in `calls_llm.config` and its
+#     marker as `cache_breakpoint: {}` on a message (llm-provider §3, §6).
+#   - Each Generation entry lists `usage` in `absent_keys`, so an
+#     implementation that also sends the deprecated field fails.
+#     `usageDetails_absent_keys` lists the keys that must be missing, so a
+#     not-reported count sent as `0` or `null` fails. Every case lists
+#     `input_cache_creation_5m`, a key Langfuse's Anthropic definitions also
+#     price, so a mapping that sends the same writes under a second key, and
+#     so counts them twice, fails.
+
+cases:
+  - name: openai_read_and_write_leave_input
+    description: |
+      The OpenAI mock reports prompt_tokens 1000 with cached_tokens 600 and
+      cache_write_tokens 300, and completion_tokens 5. The Generation's
+      usageDetails is {input: 100, input_cache_read: 600,
+      input_cache_creation: 300, output: 5, total: 1005}, with
+      input_cache_creation_1h absent. The span carries the three counts the
+      keys come from and no long-lifetime attribute.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Summarize the report."}]
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-162a
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}
+          usage:
+            prompt_tokens: 1000
+            completion_tokens: 5
+            total_tokens: 1005
+            prompt_tokens_details: {cached_tokens: 600, cache_write_tokens: 300}
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.usage.prompt_tokens": 1000
+            "openarmature.llm.cache_read.input_tokens": 600
+            "openarmature.llm.cache_creation.input_tokens": 300
+          attributes_absent:
+            - "openarmature.llm.cache_creation.long_ttl.input_tokens"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 100
+                  input_cache_read: 600
+                  input_cache_creation: 300
+                  output: 5
+                  total: 1005
+                usageDetails_absent_keys: [input_cache_creation_1h, input_cache_creation_5m]
+                absent_keys: [usage]
+                children: []
+
+  - name: openai_read_only_omits_creation
+    description: |
+      The OpenAI mock reports prompt_tokens 1000 with cached_tokens 800 and no
+      cache_write_tokens. input is 200 and input_cache_read is 800.
+      input_cache_creation is absent, since its counter is not reported,
+      and so is input_cache_creation_1h.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Summarize the report."}]
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-162b
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}
+          usage:
+            prompt_tokens: 1000
+            completion_tokens: 5
+            total_tokens: 1005
+            prompt_tokens_details: {cached_tokens: 800}
+    expected:
+      llm_spans:
+        - attributes_absent:
+            - "openarmature.llm.cache_creation.long_ttl.input_tokens"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 200
+                  input_cache_read: 800
+                  output: 5
+                  total: 1005
+                usageDetails_absent_keys: [input_cache_creation, input_cache_creation_1h, input_cache_creation_5m]
+                absent_keys: [usage]
+                children: []
+
+  - name: openai_prompt_tokens_not_reported_omits_input
+    description: |
+      The OpenAI mock reports prompt_tokens as null, cached_tokens 800,
+      completion_tokens 5 and total_tokens 1005. input is omitted, since the
+      counter it starts from is not reported, and the other keys are still
+      sent: input_cache_read 800, output 5 and total 1005.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Summarize the report."}]
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-162c
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}
+          # A wire null is not a non-negative integer, so llm-provider §7
+          # *Malformed usage counter* makes prompt_tokens not reported, as in
+          # fixture 148.
+          usage:
+            prompt_tokens: null
+            completion_tokens: 5
+            total_tokens: 1005
+            prompt_tokens_details: {cached_tokens: 800}
+    expected:
+      llm_spans:
+        - attributes_absent:
+            - "openarmature.llm.cache_creation.long_ttl.input_tokens"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input_cache_read: 800
+                  output: 5
+                  total: 1005
+                usageDetails_absent_keys: [input, input_cache_creation, input_cache_creation_1h, input_cache_creation_5m]
+                absent_keys: [usage]
+                children: []
+
+  - name: openai_negative_input_omitted
+    description: |
+      The OpenAI mock reports prompt_tokens 100 and cached_tokens 800, more
+      cached tokens than input tokens. The subtraction for input comes out
+      negative, so input is omitted, and input_cache_read is 800. output and
+      total are sent as reported.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Summarize the report."}]
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-162d
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}
+          usage:
+            prompt_tokens: 100
+            completion_tokens: 5
+            total_tokens: 105
+            prompt_tokens_details: {cached_tokens: 800}
+    expected:
+      llm_spans:
+        - attributes_absent:
+            - "openarmature.llm.cache_creation.long_ttl.input_tokens"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input_cache_read: 800
+                  output: 5
+                  total: 105
+                usageDetails_absent_keys: [input, input_cache_creation, input_cache_creation_1h, input_cache_creation_5m]
+                absent_keys: [usage]
+                children: []
+
+  - name: openai_no_cache_counters_no_cache_keys
+    description: |
+      The OpenAI mock reports prompt_tokens 100 and completion_tokens 5 and no
+      cache counters. usageDetails is {input: 100, output: 5, total: 105},
+      and none of the three cache keys is present, so a mapping that sends a
+      not-reported count as 0 fails.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Summarize the report."}]
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-162e
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}
+          usage: {prompt_tokens: 100, completion_tokens: 5, total_tokens: 105}
+    expected:
+      llm_spans:
+        - attributes_absent:
+            - "openarmature.llm.cache_creation.long_ttl.input_tokens"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 100
+                  output: 5
+                  total: 105
+                usageDetails_absent_keys: [input_cache_read, input_cache_creation, input_cache_creation_1h, input_cache_creation_5m]
+                absent_keys: [usage]
+                children: []
+
+  - name: openai_reported_zeros_kept
+    description: |
+      The OpenAI mock reports prompt_tokens 100, cached_tokens 0,
+      cache_write_tokens 0 and completion_tokens 5. A reported zero is a
+      count, so usageDetails is {input: 100, input_cache_read: 0,
+      input_cache_creation: 0, output: 5, total: 105}, and a mapping that
+      drops a reported zero fails.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Summarize the report."}]
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-162f
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}
+          usage:
+            prompt_tokens: 100
+            completion_tokens: 5
+            total_tokens: 105
+            prompt_tokens_details: {cached_tokens: 0, cache_write_tokens: 0}
+    expected:
+      llm_spans:
+        - attributes_absent:
+            - "openarmature.llm.cache_creation.long_ttl.input_tokens"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 100
+                  input_cache_read: 0
+                  input_cache_creation: 0
+                  output: 5
+                  total: 105
+                usageDetails_absent_keys: [input_cache_creation_1h, input_cache_creation_5m]
+                absent_keys: [usage]
+                children: []
+
+  - name: openai_long_ttl_request_not_split
+    description: |
+      A call with prompt_cache {automatic: false, ttl: "long"} and a marked
+      system message, so its breakpoint asks for the long lifetime. The
+      OpenAI mock reports prompt_tokens 1000, cache_write_tokens 300 and
+      completion_tokens 5, with no lifetime split. usageDetails is
+      {input: 700, input_cache_creation: 300, output: 5, total: 1005}, and
+      input_cache_read and input_cache_creation_1h are absent: the mapping
+      does not infer a split from the request.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages:
+            - {role: system, content: "You are terse.", cache_breakpoint: {}}
+            - {role: user, content: "Summarize the report."}
+          config:
+            prompt_cache: {automatic: false, ttl: long}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-162g
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Done."}, finish_reason: stop}
+          usage:
+            prompt_tokens: 1000
+            completion_tokens: 5
+            total_tokens: 1005
+            prompt_tokens_details: {cache_write_tokens: 300}
+    expected:
+      llm_spans:
+        - attributes_absent:
+            - "openarmature.llm.cache_creation.long_ttl.input_tokens"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 700
+                  input_cache_creation: 300
+                  output: 5
+                  total: 1005
+                usageDetails_absent_keys: [input_cache_read, input_cache_creation_1h, input_cache_creation_5m]
+                absent_keys: [usage]
+                children: []
+
+  - name: anthropic_long_lifetime_writes_get_own_key
+    description: |
+      The Anthropic mock reports input_tokens 20, cache_read_input_tokens
+      1000, cache_creation_input_tokens 500 split as
+      {ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}, and
+      output_tokens 5. prompt_tokens is 1520 and total_tokens 1525. The
+      Generation's usageDetails is {input: 20, input_cache_read: 1000,
+      input_cache_creation: 200, input_cache_creation_1h: 300, output: 5,
+      total: 1525}, and the span carries prompt_tokens 1520, the read count
+      1000, the write count 500 and the long-lifetime write count 300.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Summarize the report."}]
+          config:
+            max_tokens: 1024
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      mapping: anthropic
+      responses:
+        - status: 200
+          body:
+            id: msg_162h
+            type: message
+            role: assistant
+            model: test-model
+            content:
+              - {type: text, text: "Done."}
+            stop_reason: end_turn
+            stop_sequence: null
+            usage:
+              input_tokens: 20
+              cache_read_input_tokens: 1000
+              cache_creation_input_tokens: 500
+              cache_creation: {ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}
+              output_tokens: 5
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.usage.prompt_tokens": 1520
+            "openarmature.llm.cache_read.input_tokens": 1000
+            "openarmature.llm.cache_creation.input_tokens": 500
+            "openarmature.llm.cache_creation.long_ttl.input_tokens": 300
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 20
+                  input_cache_read: 1000
+                  input_cache_creation: 200
+                  input_cache_creation_1h: 300
+                  output: 5
+                  total: 1525
+                usageDetails_absent_keys: [input_cache_creation_5m]
+                absent_keys: [usage]
+                children: []
+
+  - name: anthropic_long_lifetime_writes_above_writes_omit_creation
+    description: |
+      The Anthropic mock reports input_tokens 20, no cache reads
+      (cache_read_input_tokens 0), cache_creation_input_tokens 300, and a
+      cache_creation object whose ephemeral_1h_input_tokens, 500, is more
+      than the writes. input_cache_creation is writes less long-lifetime
+      writes, which comes out negative, so it is omitted.
+      input_cache_creation_1h is 500, input is 20 and input_cache_read 0.
+      The span carries prompt_tokens 320, the reported read count 0, the
+      write count 300 and the long-lifetime write count 500.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Summarize the report."}]
+          config:
+            max_tokens: 1024
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      mapping: anthropic
+      responses:
+        - status: 200
+          body:
+            id: msg_162i
+            type: message
+            role: assistant
+            model: test-model
+            content:
+              - {type: text, text: "Done."}
+            stop_reason: end_turn
+            stop_sequence: null
+            usage:
+              input_tokens: 20
+              cache_read_input_tokens: 0
+              cache_creation_input_tokens: 300
+              cache_creation: {ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 500}
+              output_tokens: 5
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.usage.prompt_tokens": 320
+            "openarmature.llm.cache_read.input_tokens": 0
+            "openarmature.llm.cache_creation.input_tokens": 300
+            "openarmature.llm.cache_creation.long_ttl.input_tokens": 500
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 20
+                  input_cache_read: 0
+                  input_cache_creation_1h: 500
+                  output: 5
+                  total: 325
+                usageDetails_absent_keys: [input_cache_creation, input_cache_creation_5m]
+                absent_keys: [usage]
+                children: []

@@ -1,0 +1,709 @@
+# observability §5.5.16 prompt-cache settings and breakpoint locators on the
+# LLM span, their §8.4.3 Langfuse fields, and graph-engine §6's
+# `prompt_cache` and `cache_breakpoints` event fields (proposal 0129).
+#
+# The span carries `openarmature.llm.request.prompt_cache.automatic` and
+# `openarmature.llm.request.prompt_cache.ttl` when the call's `prompt_cache`
+# sets them, and `openarmature.llm.request.cache_breakpoints`, one locator per
+# `cache_breakpoint` marker, when the request carries any. Locators are
+# `tools[i]`, `messages[i]` and `messages[i].content[j]`, in the order their
+# elements end in the request: tools, then messages, and within a message its
+# marked blocks before the message itself. Message indices count in the list
+# as sent, so on the prompt-augmentation path they count the directive's
+# message. A marker that lands nowhere on the wire still has a locator.
+#
+# The Langfuse Generation carries the settings as
+# `modelParameters.prompt_cache_automatic` and
+# `modelParameters.prompt_cache_ttl`, and the locators as
+# `metadata.cache_breakpoints`. The typed events carry `prompt_cache`, the
+# subfields the caller supplied, and `cache_breakpoints`. None of these is
+# gated by `disable_provider_payload` or by `disable_genai_semconv`, and a
+# failed call carries them as a successful one does. A malformed subfield is
+# left out of the event. The marker itself is not payload: `input_messages`
+# and `openarmature.llm.input.messages` carry no `cache_breakpoint` on a
+# message or a block (observability §5.5.1, llm-provider §3).
+#
+# Harness notes:
+#   - `prompt_cache` is written in `calls_llm.config` (llm-provider §6). A
+#     marker is written as `cache_breakpoint: {}` on a message, a content
+#     block or a tool (llm-provider §3, §3.1.1, §4). `tools` holds §4 fields
+#     (conformance-adapter §5.1).
+#   - An event's `prompt_cache` is an exact position (conformance-adapter
+#     §5.5, §8.4), so each case writes the whole mapping, and `{}` asserts
+#     that no subfield is present.
+#   - Every case uses the OpenAI-compatible `mock_llm`.
+#   - `pre_send_malformed_ttl_left_out_of_event` asserts only the event:
+#     whether a call rejected before sending gets an LLM span is not settled
+#     (observability §5.5.16), as in fixture 161's pre-send case.
+#   - `prompt_augmentation_locators_count_directive_message` is gated on
+#     `llm_prompt_augmentation_fallback` (conformance-adapter §5.17), since
+#     llm-provider §8.1.5.1's fallback is a SHOULD. When the caller marked a
+#     system message, the fallback puts its directive in a system message of
+#     its own directly after the last marked one, so the list as sent is
+#     fixed apart from the directive's text.
+
+cases:
+  - name: settings_and_locators_on_span_generation_and_event
+    description: |
+      A call with prompt_cache {automatic: false, ttl: "long"}, a marked tool
+      at tools[0], a marked system message at messages[0] and a marked text
+      block at messages[1].content[1], with disable_provider_payload at its
+      default. The span carries the two settings and the locators
+      ["tools[0]", "messages[0]", "messages[1].content[1]"]. The Langfuse
+      Generation carries the settings in modelParameters and the same list in
+      metadata.cache_breakpoints. The LlmCompletionEvent carries prompt_cache
+      exactly {automatic: false, ttl: "long"} and the same locators.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages:
+            - {role: system, content: "You are terse.", cache_breakpoint: {}}
+            - role: user
+              content:
+                - {type: text, text: "Order 42 shipped on Monday."}
+                - {type: text, text: "When did order 42 ship?", cache_breakpoint: {}}
+          tools:
+            - name: lookup_order
+              description: "Look up an order by id."
+              parameters:
+                type: object
+                properties:
+                  order_id: {type: string}
+                required: [order_id]
+              cache_breakpoint: {}
+          config:
+            prompt_cache: {automatic: false, ttl: long}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-163a
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Monday."}, finish_reason: stop}
+          usage: {prompt_tokens: 60, completion_tokens: 2, total_tokens: 62}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.request.prompt_cache.automatic": false
+            "openarmature.llm.request.prompt_cache.ttl": "long"
+            "openarmature.llm.request.cache_breakpoints": ["tools[0]", "messages[0]", "messages[1].content[1]"]
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                modelParameters:
+                  prompt_cache_automatic: false
+                  prompt_cache_ttl: "long"
+                metadata:
+                  cache_breakpoints: ["tools[0]", "messages[0]", "messages[1].content[1]"]
+                children: []
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              prompt_cache: {automatic: false, ttl: long}
+              cache_breakpoints: ["tools[0]", "messages[0]", "messages[1].content[1]"]
+
+  - name: ttl_alone_emits_ttl_only
+    description: |
+      A call with prompt_cache {ttl: "short"} alone and no marker. The span
+      carries the ttl attribute only, the Generation carries
+      modelParameters.prompt_cache_ttl only, and the event's prompt_cache is
+      exactly {ttl: "short"}, with an empty cache_breakpoints.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "When did order 42 ship?"}]
+          config:
+            prompt_cache: {ttl: short}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-163b
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Monday."}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 2, total_tokens: 22}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.request.prompt_cache.ttl": "short"
+          attributes_absent:
+            - "openarmature.llm.request.prompt_cache.automatic"
+            - "openarmature.llm.request.cache_breakpoints"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                modelParameters:
+                  prompt_cache_ttl: "short"
+                modelParameters_absent_keys: [prompt_cache_automatic]
+                metadata_absent: [cache_breakpoints]
+                children: []
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              prompt_cache: {ttl: short}
+              cache_breakpoints: []
+
+  - name: block_locator_before_its_message
+    description: |
+      A call marking the first text block of messages[1] and messages[1]
+      itself. The block ends before the message does, so the locators are
+      ["messages[1].content[0]", "messages[1]"], on the span and on the
+      event.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages:
+            - {role: system, content: "You are terse."}
+            - role: user
+              content:
+                - {type: text, text: "Order 42 shipped on Monday.", cache_breakpoint: {}}
+                - {type: text, text: "When did order 42 ship?"}
+              cache_breakpoint: {}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-163c
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Monday."}, finish_reason: stop}
+          usage: {prompt_tokens: 30, completion_tokens: 2, total_tokens: 32}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.request.cache_breakpoints": ["messages[1].content[0]", "messages[1]"]
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              cache_breakpoints: ["messages[1].content[0]", "messages[1]"]
+
+  - name: no_settings_no_markers_emits_none
+    description: |
+      A call with no prompt_cache and no marker. The span carries none of the
+      three attributes, and the Generation carries neither modelParameters
+      key nor metadata.cache_breakpoints. The event's prompt_cache is {} and
+      its cache_breakpoints is []. The call sets a temperature, so the
+      Generation has a modelParameters map for the absence check to read.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "When did order 42 ship?"}]
+          config:
+            temperature: 0.0
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-163d
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Monday."}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 2, total_tokens: 22}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attributes_absent:
+            - "openarmature.llm.request.prompt_cache.automatic"
+            - "openarmature.llm.request.prompt_cache.ttl"
+            - "openarmature.llm.request.cache_breakpoints"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                modelParameters:
+                  temperature: 0.0
+                modelParameters_absent_keys: [prompt_cache_automatic, prompt_cache_ttl]
+                metadata_absent: [cache_breakpoints]
+                children: []
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              prompt_cache: {}
+              cache_breakpoints: []
+
+  - name: genai_semconv_flag_does_not_gate_cache_settings
+    description: |
+      The OTel observer runs with disable_genai_semconv: true. The call sets
+      a temperature, prompt_cache {automatic: true, ttl: "short"} and a
+      marked user message. The span still carries all three cache-setting
+      attributes, and it carries no gen_ai.request.temperature, which shows
+      the flag took effect.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages:
+            - {role: user, content: "When did order 42 ship?", cache_breakpoint: {}}
+          config:
+            temperature: 0.2
+            prompt_cache: {automatic: true, ttl: short}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-163e
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Monday."}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 2, total_tokens: 22}
+    otel_observer:
+      disable_genai_semconv: true
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.request.prompt_cache.automatic": true
+            "openarmature.llm.request.prompt_cache.ttl": "short"
+            "openarmature.llm.request.cache_breakpoints": ["messages[0]"]
+          attributes_absent:
+            - "gen_ai.request.temperature"
+
+  - name: tool_only_marker_still_has_locator
+    description: |
+      The only marker sits on a tool. The OpenAI mapping sends nothing for
+      it (llm-provider §8.1.1, and llm-provider fixture 113 covers the
+      wire), but the span and the event still carry the locator
+      ["tools[0]"].
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "When did order 42 ship?"}]
+          tools:
+            - name: lookup_order
+              description: "Look up an order by id."
+              parameters:
+                type: object
+                properties:
+                  order_id: {type: string}
+                required: [order_id]
+              cache_breakpoint: {}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-163f
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Monday."}, finish_reason: stop}
+          usage: {prompt_tokens: 40, completion_tokens: 2, total_tokens: 42}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.request.cache_breakpoints": ["tools[0]"]
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              cache_breakpoints: ["tools[0]"]
+
+  - name: marker_left_out_of_payload
+    description: |
+      The OTel observer runs with disable_provider_payload: false. The call
+      marks its system message and the first text block of its user
+      message. The event's input_messages and the span's
+      openarmature.llm.input.messages carry no cache_breakpoint on any
+      message or content block. The event's cache_breakpoints and the span's
+      locator attribute list both markers, so the markers reached the call.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages:
+            - {role: system, content: "You are terse.", cache_breakpoint: {}}
+            - role: user
+              content:
+                - {type: text, text: "Order 42 shipped on Monday.", cache_breakpoint: {}}
+                - {type: text, text: "When did order 42 ship?"}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-163g
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Monday."}, finish_reason: stop}
+          usage: {prompt_tokens: 30, completion_tokens: 2, total_tokens: 32}
+    otel_observer:
+      disable_provider_payload: false
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          children:
+            - name: "ask"
+              children:
+                - name: "openarmature.llm.complete"
+                  attributes:
+                    "openarmature.llm.request.cache_breakpoints": ["messages[0]", "messages[1].content[0]"]
+                  attribute_parses_as_messages:
+                    openarmature.llm.input.messages:
+                      - role: system
+                        content: "You are terse."
+                        absent_keys: [cache_breakpoint]
+                      - role: user
+                        content:
+                          - {type: text, text: "Order 42 shipped on Monday.", absent_keys: [cache_breakpoint]}
+                          - {type: text, text: "When did order 42 ship?", absent_keys: [cache_breakpoint]}
+                        absent_keys: [cache_breakpoint]
+                  children: []
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              cache_breakpoints: ["messages[0]", "messages[1].content[0]"]
+              input_messages:
+                - role: system
+                  content: "You are terse."
+                  absent_keys: [cache_breakpoint]
+                - role: user
+                  content:
+                    - {type: text, text: "Order 42 shipped on Monday.", absent_keys: [cache_breakpoint]}
+                    - {type: text, text: "When did order 42 ship?", absent_keys: [cache_breakpoint]}
+                  absent_keys: [cache_breakpoint]
+
+  - name: http_400_failure_keeps_settings_and_locators
+    description: |
+      A call with prompt_cache {automatic: false, ttl: "short"} and a marked
+      system message, whose mock returns HTTP 400, so the call fails with
+      provider_invalid_request. The error span carries the two settings and
+      the locator, the failed Generation carries them in modelParameters and
+      metadata.cache_breakpoints, and the LlmFailedEvent carries prompt_cache
+      {automatic: false, ttl: "short"} and cache_breakpoints ["messages[0]"].
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages:
+            - {role: system, content: "You are terse.", cache_breakpoint: {}}
+            - {role: user, content: "When did order 42 ship?"}
+          config:
+            prompt_cache: {automatic: false, ttl: short}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 400
+        body:
+          error:
+            message: "Unrecognized request argument supplied: prompt_cache_options"
+            type: invalid_request_error
+            param: null
+            code: null
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected_error:
+      category: provider_invalid_request
+      raised_from: ask
+    expected:
+      llm_spans:
+        - error_category: provider_invalid_request
+          attributes:
+            "openarmature.llm.request.prompt_cache.automatic": false
+            "openarmature.llm.request.prompt_cache.ttl": "short"
+            "openarmature.llm.request.cache_breakpoints": ["messages[0]"]
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                level: ERROR
+                statusMessage: "provider_invalid_request"
+                modelParameters:
+                  prompt_cache_automatic: false
+                  prompt_cache_ttl: "short"
+                metadata:
+                  cache_breakpoints: ["messages[0]"]
+                children: []
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmFailedEvent
+            fields:
+              error_category: provider_invalid_request
+              prompt_cache: {automatic: false, ttl: short}
+              cache_breakpoints: ["messages[0]"]
+
+  - name: pre_send_malformed_ttl_left_out_of_event
+    description: |
+      A call with prompt_cache {automatic: false, ttl: "medium"}. The ttl is
+      malformed, so the call is rejected before sending with
+      provider_invalid_request. Its LlmFailedEvent's prompt_cache is exactly
+      {automatic: false}: the malformed subfield is left out and the sound
+      one stays. Whether such a call gets an LLM span is not settled, so
+      this case asserts only the event.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "When did order 42 ship?"}]
+          config:
+            prompt_cache: {automatic: false, ttl: medium}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      # Never requested: the call is rejected before sending.
+      - status: 200
+        body:
+          id: cc-163i
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Monday."}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 2, total_tokens: 22}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected_error:
+      category: provider_invalid_request
+      raised_from: ask
+    expected:
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmFailedEvent
+            fields:
+              error_category: provider_invalid_request
+              prompt_cache: {automatic: false}
+
+  - name: prompt_augmentation_locators_count_directive_message
+    description: |
+      The mock's capability metadata says the server lacks response_format,
+      and the call passes a response_schema, a marked string-content system
+      message and then a marked string-content user message. The fallback
+      puts its directive in a system message of its own directly after the
+      marked one, so the list as sent is the system message, the directive's
+      message and the user message. The span and the LlmCompletionEvent
+      carry ["messages[0]", "messages[2]"], and the event's input_messages is
+      exactly that list, the directive's content matched as any non-empty
+      string.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages:
+            - {role: system, content: "You are terse.", cache_breakpoint: {}}
+            - {role: user, content: "Name one person.", cache_breakpoint: {}}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+            required: [name]
+            additionalProperties: false
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      capabilities:
+        supports_native_response_format: false
+      responses:
+        - status: 200
+          body:
+            id: cc-163j
+            object: chat.completion
+            created: 1700000000
+            model: test-model
+            choices:
+              - {index: 0, message: {role: assistant, content: '{"name":"Alice"}'}, finish_reason: stop}
+            usage: {prompt_tokens: 50, completion_tokens: 5, total_tokens: 55}
+    requires_capability:
+      llm_prompt_augmentation_fallback: true
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.request.cache_breakpoints": ["messages[0]", "messages[2]"]
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              structured_output_path: prompt_augmentation
+              cache_breakpoints: ["messages[0]", "messages[2]"]
+              input_messages:
+                - {role: system, content: "You are terse."}
+                - {role: system, content: "<any-string>"}
+                - {role: user, content: "Name one person."}
+
+  - name: null_ttl_counts_as_absent
+    description: |
+      A call with prompt_cache {automatic: true, ttl: null} and no marker. A
+      null subfield counts as absent (llm-provider §6), so the span carries
+      the automatic attribute only, the Generation carries
+      modelParameters.prompt_cache_automatic only, and the event's
+      prompt_cache is exactly {automatic: true}.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "When did order 42 ship?"}]
+          config:
+            prompt_cache: {automatic: true, ttl: null}
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-163k
+          object: chat.completion
+          created: 1700000000
+          model: test-model
+          choices:
+            - {index: 0, message: {role: assistant, content: "Monday."}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 2, total_tokens: 22}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attributes:
+            "openarmature.llm.request.prompt_cache.automatic": true
+          attributes_absent:
+            - "openarmature.llm.request.prompt_cache.ttl"
+            - "openarmature.llm.request.cache_breakpoints"
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                modelParameters:
+                  prompt_cache_automatic: true
+                modelParameters_absent_keys: [prompt_cache_ttl]
+                metadata_absent: [cache_breakpoints]
+                children: []
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              prompt_cache: {automatic: true}
+              cache_breakpoints: []

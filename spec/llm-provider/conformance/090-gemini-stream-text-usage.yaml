@@ -78,7 +78,7 @@ expected:
       tool_calls: null
     finish_reason: stop
     usage: {prompt_tokens: 11, completion_tokens: 4, total_tokens: 15}
-    usage_absent_keys: [cached_tokens, cache_creation_tokens]
+    usage_absent_keys: [cached_tokens, cache_creation_tokens, cache_creation_long_ttl_tokens]
     raw_check:
       equals:
         usageMetadata: {promptTokenCount: 11, candidatesTokenCount: 4, totalTokenCount: 15}

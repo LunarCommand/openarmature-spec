@@ -90,7 +90,7 @@ That section is organized by category:
 | §5.2 State / schema | Field types, defaults, reducers |
 | §5.3 Edges | Static + conditional edges |
 | §5.4 Composition | `fan_out`, `parallel_branches`, `subgraph` |
-| §5.5 Observers | `observers[]` (behavior enum `record` / `accumulate` / `raise`, pacing, phase filters), plus `typed_observers` and the typed-event assertions (`contains_event`, `event_count`, `contains_events_in_order` and the rest), the per-observer flag and `payload_byte_cap` directives, `metadata_truncation` on a Langfuse observation entry, the `mock_llm` mapping form with `capabilities`, `otel_observer: {attached: false}`, when a case composes a Langfuse observer, and the log-record assertions (`log_records` with `count`, and `log_records_absent`) |
+| §5.5 Observers | `observers[]` (behavior enum `record` / `accumulate` / `raise`, pacing, phase filters), plus `typed_observers` and the typed-event assertions (`contains_event`, `event_count`, `contains_events_in_order` and the rest), the per-observer flag and `payload_byte_cap` directives, `metadata_truncation` on a Langfuse observation entry, the `mock_llm` mapping form with `mapping` (`openai` or `anthropic`) and `capabilities`, `otel_observer: {attached: false}`, when a case composes a Langfuse observer, and the log-record assertions (`log_records` with `count`, and `log_records_absent`) |
 | §5.6 Persistence | `session_store`, `checkpointer`, session and checkpointer assertions, `migrations_run`, and the resume directives (`first_run_expected_error`, `first_run_expected`, `resume`, `crash_injection`) |
 | §5.7 Invocation shape | Single-invocation vs `invocations[]` multi-invoke (sessions, resume, suspension cycles), and `run_count`, which runs a case's graph several times |
 | §5.8 Expected outcomes | Where each assertion sits; `final_state` and the other state snapshots, `execution_order`, the raised-error assertions and their one category rule, `observer_events` and `delivery_order`, drain and accumulator assertions, `span_tree` and `traces`, `metrics`, checkpoint-record assertions, and the harness turn outcomes |
@@ -101,7 +101,7 @@ That section is organized by category:
 | §5.13 `carries` | Raised-error field assertion — pins named fields on a *raised* error by value / presence / substring |
 | §5.14 `chunk_size` | Construction override of a provider's per-call input cap, to exercise batch-chunking deterministically |
 | §5.15 Retrieval-provider | Construction blocks (`*_provider`, `mapping:`), `calls_embed` / `calls_rerank`, `mock_embedding` / `mock_rerank` (+ `raises`), and pre-send-reject invariants |
-| §5.16 Wire requests | `expected_wire_request` (exact) and `expected_wire_request_includes` (named keys), absent keys, headers, request count and URL, shared by the llm-provider and retrieval-provider fixtures |
+| §5.16 Wire requests | `expected_wire_request` (exact), `expected_wire_request_includes` (named keys) and `expected_wire_request_at` (single elements by path), absent keys, headers, request count and URL, shared by the llm-provider and retrieval-provider fixtures |
 | §5.17 Capability gates | `adapter_capabilities` / `requires_capability`, for behavior the spec only recommends, and the capabilities more than one directory uses |
 
 Each directive entry in §5 specifies its YAML location, parameters, the runtime behavior the

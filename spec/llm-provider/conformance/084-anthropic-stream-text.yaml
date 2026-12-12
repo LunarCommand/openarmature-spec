@@ -13,8 +13,11 @@
 # Usage merges across `message_start` and `message_delta`. `message_start`
 # carries `input_tokens` 25 and `output_tokens` 1; `message_delta` carries
 # `output_tokens` 15 only, which replaces the same key. Taking `message_delta`
-# alone gives no `prompt_tokens`. The cache counts on `message_start` stay on
-# `raw` and are not promoted to the §6 cache fields (§8.2.2).
+# alone gives no `prompt_tokens`. `message_start` carries both cache counters
+# at 0, so `prompt_tokens` stays 25, and they map to `cached_tokens` and
+# `cache_creation_tokens`, each a reported 0 (§8.2.2, proposal 0129). The
+# mock carries no `cache_creation` object, so `cache_creation_long_ttl_tokens`
+# is absent.
 #
 # `stream_body`'s Anthropic form, `expected.token_events` and
 # `raw_check.equals`: see the harness note in fixture 001's header.
@@ -82,8 +85,8 @@ cases:
           content: [{type: text, text: "Hello, world."}]
           tool_calls: null
         finish_reason: stop
-        usage: {prompt_tokens: 25, completion_tokens: 15, total_tokens: 40}
-        usage_absent_keys: [cached_tokens, cache_creation_tokens]
+        usage: {prompt_tokens: 25, completion_tokens: 15, total_tokens: 40, cached_tokens: 0, cache_creation_tokens: 0}
+        usage_absent_keys: [cache_creation_long_ttl_tokens]
         raw_check:
           equals:
             usage: {input_tokens: 25, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 15}

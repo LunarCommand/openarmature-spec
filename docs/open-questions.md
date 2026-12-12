@@ -298,6 +298,19 @@ response-side clause.
   checked against each vendor's error responses would make the rule
   testable beyond that.
 
+### 0129: prompt caching across providers
+
+- **Whether OpenAI shows several assistant text parts as it shows their
+  joined text.** [still-relevant]: llm-provider §8.1.1 sends an `assistant`
+  message on which a cache breakpoint lands as one text part per text block,
+  and an unmarked one as their joined string. No OpenAI page says whether
+  the model sees the two the same. If it does not, marking would change what
+  the model reads, against §3's rule that a marker affects cost only. Two
+  ways out, to be chosen only if a difference is shown: send every
+  `assistant` message with a block list as parts, marked or not, at the cost
+  of changing unmarked wire bytes and fixtures 043, 053 and 107; or revisit
+  how a marked `assistant` message goes out.
+
 ## retrieval-provider
 
 ### 0059 — embedding provider
@@ -547,8 +560,10 @@ response-side clause.
 - **Whether a call rejected before sending gets an LLM span.** [still-relevant]:
   observability §5.5 requires "a span per LLM provider attempt", and a call
   rejected before any request is sent may or may not count as one. Fixture 161's
-  pre-send case therefore asserts only the typed event's null path. Settling it
-  would let a fixture assert the path attribute's absence on that span too.
+  pre-send case therefore asserts only the typed event's null path, and fixture
+  163's pre-send case only the event's `prompt_cache`, since observability
+  §5.5.16 leaves it open too. Settling it would let a fixture assert the path
+  attribute's absence, and the cache-setting attributes, on that span too.
 - **What an implementation does with a `$schema` it does not recognize.**
   [still-relevant]: llm-provider §5 reads a `response_schema` that declares no
   `$schema` as draft 2020-12, so that validation does not depend on the

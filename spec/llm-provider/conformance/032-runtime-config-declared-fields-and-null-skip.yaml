@@ -8,8 +8,8 @@
 cases:
   - name: all_declared_fields_plus_extra
     description: |
-      All seven §6 declared RuntimeConfig fields are set on a single
-      complete() call, plus one undeclared field (repetition_penalty).
+      All seven §6 declared RuntimeConfig sampling fields are set on a
+      single complete() call, plus one undeclared field (repetition_penalty).
       The wire body MUST contain:
         - The four pre-0032 declared fields at the root (temperature,
           max_tokens, top_p, seed).

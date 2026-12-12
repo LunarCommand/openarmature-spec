@@ -1,8 +1,9 @@
 # 0129: Prompt Caching Across Providers
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-11-17
+- **Accepted:** 2026-12-12
 - **Targets:**
   - spec/llm-provider/spec.md: modifies §3 (a message MAY carry a `cache_breakpoint` marker, which lands on the
     last element the mapping sends for the message that can carry it; markers on one element make one
@@ -26,16 +27,19 @@
     say an `assistant` message's surviving text blocks join in order with no separator, and one on which a
     breakpoint lands sends one text part per text block instead; a message
     marker goes on the message's last content part; a marker on a `Tool` has no wire form; *Declared-field
-    realizations* says managed while the mapping produces the field); modifies §8.1.2
+    realizations* says managed while the mapping produces the field); modifies §8.1.1.1 (a marked block's
+    entry carries `prompt_cache_breakpoint`); modifies §8.1.2
     (`usage.cache_creation_tokens` ← `prompt_tokens_details.cache_write_tokens`); modifies §8.1.5.1 (on this
     mapping, when the caller marked a system message, the schema directive goes in a system message of its
     own directly after the last marked one, an exception to the placement the fallback otherwise leaves to
     the implementation); modifies §8.2.1 (`prompt_cache.automatic`
     realizes as the top-level `cache_control`, a managed field; a marker realizes as `cache_control` on the
     marked tool or block, or on a marked message's last block that can carry it, `tool_use` blocks included;
-    a marked `system` message sends `system` as one text block per system message; a request with more
-    than four breakpoints is rejected before sending; *Declared-field realizations* as in §8.1.1); modifies
-    §8.2.1.1 (a marked message with non-empty string content goes out as a one-block array); modifies
+    a marked `system` message sends `system` as one text block per system message; a request whose marker
+    entries, plus one for `automatic: true`, exceed four is rejected before sending, and an extras top-level
+    `cache_control` is not counted; *Declared-field realizations* as in §8.1.1); modifies
+    §8.2.1.1 (a marked message with non-empty string content sends it as a text block, and a marked
+    block's entry carries `cache_control`); modifies
     §8.2.2 (`usage` counts cache reads and writes in `prompt_tokens` and maps them to `cached_tokens` and
     `cache_creation_tokens`, and the one-hour writes to `cache_creation_long_ttl_tokens`, replacing the
     cache-token note; a `null` cache counter counts as not carried); modifies §8.2.5.1 (the
@@ -58,11 +62,16 @@
     it reports cache reads and writes as their own keys, `input_cache_read`, `input_cache_creation` and, for
     long-lifetime writes, `input_cache_creation_1h`, and `input` leaves them out; `total` is the provider's
     total, not a sum; the cache settings map to `generation.modelParameters` and the marker locators to
-    `generation.metadata`); modifies §8.7 (`usageDetails` replaces `usage` in its list of the fields it
-    emits regardless of the payload flag); modifies §8.10 (the cost bullet names Langfuse's `usageDetails`
+    `generation.metadata`); modifies §8.7 (`usageDetails` replaces `usage`, and `metadata.cache_breakpoints`
+    joins, in its list of the fields it emits regardless of the payload flag); modifies §8.10 (the cost bullet names Langfuse's `usageDetails`
     map, not its `usage` shape)
   - spec/retrieval-provider/spec.md: modifies §10 (its restatement of clause (b) says managed while the
     mapping produces the field, as llm-provider §6 now does)
+  - spec/prompt-management/spec.md: modifies §3 (`SamplingConfig` leaves out `prompt_cache`, which a caller
+    sets on the call) and §12 (the `RuntimeConfig` wiring mirrors the sampling fields, not `RuntimeConfig`
+    exactly)
+  - spec/harness-chat/spec.md: modifies §3 (the `ChatMessage` table lists `cache_breakpoint`, which a
+    `ChatMessage` carries as it mirrors llm-provider §3 unchanged)
   - spec/graph-engine/spec.md: modifies §6 (`LlmCompletionEvent` and `LlmFailedEvent` gain `prompt_cache`,
     which leaves out a malformed subfield, and `cache_breakpoints`; the `input_messages` row leaves the marker out; the `usage` row names
     `cache_creation_long_ttl_tokens`)
@@ -70,24 +79,36 @@
     already pass to `calls_llm`); modifies §5.5 (the observability `mock_llm` mapping form takes
     `mapping: openai | anthropic`, so a fixture can drive the §8.2 wire; an event's `prompt_cache` is an
     exact position); modifies §5.11 (its *Mock capabilities* list of the fixtures that use each flag gains
-    118 for `supports_native_response_format` and 109 for `supports_native_structured_output`); modifies
+    118 for `supports_native_response_format`, and 109 and 101, which it omitted, for
+    `supports_native_structured_output`); modifies
     §5.16 (adds `expected_wire_request_at`, which asserts single elements of a
     request body by path, and its count-agreement rule names it); modifies §8.4 (lists `prompt_cache`, and
     the elements `expected_wire_request_at` reaches, among the exact positions)
-  - docs/compatibility.md: the *OpenAI Chat Completions API* and *Anthropic Messages API* rows record the
-    prompt-caching facts under *Vendor facts*, and the *Langfuse SDK* row records the usage-bucket rule,
-    the key names and the `usageDetails` field, each re-verified on the accept day
-  - docs/conformance.md: the §5.16 row names `expected_wire_request_at`
+  - docs/compatibility.md: the *OpenAI Chat Completions API*, *Anthropic Messages API*, *Anthropic
+    streaming* and *Google Gemini API* rows record the prompt-caching facts under *Vendor facts*, and the
+    *Langfuse SDK* row records the usage-bucket rule, the key names and the `usageDetails` field, each
+    re-verified for the accept
+  - docs/conformance.md: the §5.5 row names the `mock_llm` `mapping` key, and the §5.16 row names
+    `expected_wire_request_at`
   - spec/llm-provider/conformance/001-basic-completion.yaml (its harness note's list of the §5.16 wire
-    assertions names `expected_wire_request_at`)
-  - spec/llm-provider/conformance/075-managed-declared-scalar-collision.yaml (its header's statement of
-    clause (b) says managed while the mapping produces the field)
+    assertions names `expected_wire_request_at`, and the note says a `calls:` document's root mock responses
+    serve every call's requests in call order, a call rejected before sending consuming none)
+  - spec/llm-provider/conformance/075-managed-declared-scalar-collision.{yaml,md} (its header, case
+    description and md say clause (b) manages a field while the mapping produces it)
   - spec/llm-provider/conformance/084-anthropic-stream-text.{yaml,md} (its usage now reports
     `cached_tokens: 0` and `cache_creation_tokens: 0`; its header, and its md's *Cases* paragraph,
     sections-exercised bullet and failure list, no longer say the cache counts stay unpromoted)
+  - spec/llm-provider/conformance/090-gemini-stream-text-usage.{yaml,md} (its `usage_absent_keys` lists
+    `cache_creation_long_ttl_tokens`, and its md says so)
+  - spec/llm-provider/conformance/032-runtime-config-declared-fields-and-null-skip.{yaml,md} and
+    048-gemini-runtime-config-mapping.{yaml,md}, spec/observability/conformance/
+    025-otel-llm-request-params-extended.{yaml,md} and spec/prompt-management/conformance/
+    013-prompt-sampling-from-backend.md (their notes name the seven declared sampling fields, since
+    `RuntimeConfig` now declares eight)
   - spec/llm-provider/conformance/108 to 118 (new)
-  - spec/retrieval-provider/conformance/054-embed-cohere-declared-field-collisions.md (its
-    sections-exercised bullet says clause (b) manages a field while the mapping produces it)
+  - spec/retrieval-provider/conformance/052-embed-openai-dimensions-collision.md and
+    054-embed-cohere-declared-field-collisions.md (their notes say clause (b) manages a field while the
+    mapping produces it)
   - spec/observability/conformance/023-langfuse-generation-rendering.{yaml,md},
     117-otel-langfuse-atomic-under-stream.yaml,
     123-langfuse-failed-generation-renders-output-usage-finish-reason.{yaml,md} and
@@ -107,6 +128,8 @@
   - spec/observability/conformance/148-langfuse-generation-usage-omits-input-on-null-counter.{yaml,md}
     (asserts `usageDetails` and `usageDetails_absent_keys`; its header, comments, case description and md
     no longer call the Generation's usage a fixed record, and its named predicates read `usageDetails`)
+  - spec/observability/conformance/022-langfuse-basic-trace.yaml (its harness note's `mock_llm` entry points
+    at conformance-adapter §5.5 for the mapping form)
   - spec/observability/conformance/162 and 163 (new)
 - **Related:** 0047 (the implicit-cache usage fields and wire-byte stability this extends), 0037 (§8.2), 0038
   (§8.3), 0108 (the managed-field rule the new wire fields follow), 0128 (§8.2.6 merges the cache counts a
@@ -251,7 +274,7 @@ when a message is marked, and the positions are recorded by `cache_breakpoints` 
 
 ### llm-provider §6: `usage.prompt_tokens`
 
-The §6 `usage` description gains one sentence:
+The §6 `usage` description gains two sentences:
 
 > `prompt_tokens` counts every input token the call sent, including tokens read from a cache and tokens
 > written to one. `cached_tokens` and `cache_creation_tokens` break out those two parts, so each is at most
@@ -271,6 +294,12 @@ The record gains one optional field, `cache_creation_long_ttl_tokens`:
 > class, so it is at most `cache_creation_tokens`. It is absent when the provider does not report its cache
 > writes by lifetime, and `0` is a reported zero. A malformed value is not reported (§7 *Malformed usage
 > counter*).
+
+Both bounds describe a consistent provider report, and the row says so:
+
+> These bounds hold for a consistent provider report. A mapping does not clamp, adjust or reject a
+> well-formed counter because the provider's counts break one; observability §8.4.3 says what the Langfuse
+> mapping does with such counts.
 
 A long-lived write costs more than a short one: 2× the input price against 1.25× on Anthropic, and 2.5×
 against 1.25× on OpenAI. A total alone cannot be priced, so a cost tool needs the split. One field is enough,
@@ -411,17 +440,21 @@ message, the directive MUST go in a text block of its own at the end of the `sys
 caller's blocks, with no `cache_control`. So it never goes into a caller's block or comes before a marked
 one. That block's text SHOULD begin with `\n\n`, the separator between the caller's blocks, so the
 directive does not run into the last system message's text. When the place the directive would otherwise
-go is inside a marked message, as when the last message is a marked `user` message, it MUST go in
-`system`, which every request can carry. The elements the caller marked then go out as they would without the
-fallback, and the prefix a marked system message caches is the one the caller built. §8.1.5.1 gets a rule
-of its own (above).
+go is inside a marked message, as when an implementation that extends the last message finds a marked
+`user` message there, it MUST go in `system`, which every request can carry. A directive in a message of
+its own after a marked message is not inside it, so this rule does not move it. The elements the caller
+marked then go out as they would without the fallback, and the prefix a marked system message caches is
+the one the caller built. §8.1.5.1 gets a rule of its own (above).
 
 **The breakpoint limit.** Anthropic accepts at most four breakpoints per request, and automatic caching
-takes one of them. The mapping counts the `cache_control` entries it would send, plus one when it sends the
-top-level field, and MUST reject a request whose count exceeds four before sending, with
-`provider_invalid_request`. The count is of entries, not markers: markers merged onto one element count
-once, and a marker that lands nowhere counts zero. Anthropic's other limits stay with Anthropic and map by §8.2.3, among them its
-rule that a longer-lived breakpoint precede a shorter one.
+takes one of them. The mapping counts the `cache_control` entries it would send for markers, plus one when
+`prompt_cache.automatic` is `true`, and MUST reject a request whose count exceeds four before sending, with
+`provider_invalid_request`. A top-level `cache_control` supplied through extras is not counted: the mapping
+does not interpret an extras value, and Anthropic decides what it does with it. The count is of entries,
+not markers: markers merged onto one element count once, and a marker that lands nowhere counts zero.
+Anthropic's other limits stay with Anthropic and map by §8.2.3, among them its rule that a longer-lived
+breakpoint precede a shorter one and its rule that, with automatic caching, an explicit breakpoint on the
+last block carry the automatic one's `ttl`.
 
 **Usage.** §8.2.2's `usage` bullet changes to:
 
@@ -432,8 +465,8 @@ rule that a longer-lived breakpoint precede a shorter one.
 >   `cache_creation_input_tokens`, each when present; `0` is a reported zero.
 > - Anthropic types both cache counters as a number or `null`. A cache counter whose value is `null` is
 >   treated as not carried: it adds nothing to `prompt_tokens` and leaves its §6 field absent.
-> - `usage.cache_creation_long_ttl_tokens` ← `cache_creation.ephemeral_1h_input_tokens` when the
->   `cache_creation` object is present; absent when the object is absent or `null`.
+> - `usage.cache_creation_long_ttl_tokens` ← `cache_creation.ephemeral_1h_input_tokens` when present;
+>   absent when it or the `cache_creation` object is absent or `null`.
 > - `usage.completion_tokens` ← `output_tokens`, and `usage.total_tokens` ← `prompt_tokens` +
 >   `completion_tokens`, as today.
 
@@ -576,7 +609,7 @@ more long-lifetime writes than writes, is omitted too. The paragraph's "Langfuse
 Generation's usage now carries more than the three fixed counters.
 
 `input_cache_read` and `input_cache_creation` are the key names Langfuse's built-in price definitions carry
-for every OpenAI, Anthropic and Gemini model that prices a cache read or write, so one pair serves every
+for every OpenAI chat, Anthropic and Gemini model that prices a cache read or write, so one pair serves every
 mapping. `input_cache_creation` carries the short-lifetime write price. `input_cache_creation_1h` carries the
 long-lifetime price, and only Anthropic definitions have it. That matches the mappings: only §8.2 reports
 the long part, so the key reaches Langfuse only for Anthropic calls.
@@ -661,81 +694,100 @@ whole of `system`, or of `messages` when the directive is there, would also fix 
 
 §5.16's count rule gains it: when `expected_wire_request_at` is written, `expected_wire_request_count`
 MUST agree with it, as with the other two forms. §8.4's exact positions gain the values it asserts,
-beside the wire request bodies. Fixtures 109 and 118 use it. The two placement rules above are what let
-them assert positions: on §8.1 the directive's own message goes directly after the last marked system
-message, and on §8.2 it goes in `system`, after the caller's blocks.
+beside the wire request bodies. Fixtures 109, 115 and 118 use it. The two placement rules above are what let
+109 and 118 assert positions: on §8.1 the directive's own message goes directly after the last marked system
+message, and on §8.2 it goes in `system`, after the caller's blocks. Fixture 115 uses it to assert Gemini's
+signed block.
+
+### prompt-management §3 and harness-chat §3
+
+Two capabilities restate the shapes this proposal extends. prompt-management §3's `SamplingConfig` mirrors
+`RuntimeConfig`'s seven sampling fields, and §12 says the shape mirrors `RuntimeConfig` exactly. A prompt's
+sampling settings are not where a cache setting belongs: prompt caching depends on how the caller lays out
+the request, and cache markers in prompt templates are out of scope (below). So `SamplingConfig` leaves out
+`prompt_cache`, which a caller sets on the call, and §12 says the shape mirrors the sampling fields.
+
+harness-chat §3 says a `ChatMessage` mirrors llm-provider §3's message shape unchanged, and lists its
+fields. Its table gains `cache_breakpoint`, which a `ChatMessage` carries as it carries the other fields. A
+marker kept in a conversation's history is sent on every call that sends the history, so on §8.2 it enters
+§8.2.1's breakpoint count on each of those calls.
 
 ### Vendor facts
 
-Checked on 2026-11-17. Checked again on 2026-12-03: the cache-write facts, OpenAI's request-level `ttl` and
-its `assistant` content forms, Anthropic's stream usage types, and everything under Langfuse. All are to be
-re-checked on the accept day:
+Checked on 2026-11-17, and again on 2026-12-03 for the cache-write facts, OpenAI's request-level `ttl` and
+its `assistant` content forms, Anthropic's stream usage types, and everything under Langfuse. Every fact
+below was re-checked for the accept on 2026-12-05, and `docs/compatibility.md` records it:
 
-- **Anthropic** ([prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)):
+- **Anthropic** ([prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching),
+  [Messages reference](https://platform.claude.com/docs/en/api/messages/create)):
   - The top-level `cache_control: {type: "ephemeral", ttl?}` turns on automatic caching. It places the
     breakpoint on the last cacheable block and moves it forward as a conversation grows.
   - `cache_control` goes on tool definitions, `system` blocks and message content blocks, including tool
     use and tool results.
   - There are at most four breakpoints, and the automatic one uses a slot; with four explicit breakpoints,
-    automatic caching returns a 400.
-  - `ttl` is `5m`, the default, or `1h`. Longer-lived entries must precede shorter ones.
+    automatic caching returns a 400. With automatic caching, an explicit breakpoint on the last block with
+    a different `ttl` also returns a 400, and one with the same `ttl` makes automatic caching a no-op. The
+    guide does not say which rule wins when the last of four explicit breakpoints has the same `ttl`.
+  - `ttl` is `"5m"`, the default, or `"1h"`: the Messages reference and the
+    [Python SDK](https://github.com/anthropics/anthropic-sdk-python/blob/main/src/anthropic/types/cache_control_ephemeral_param.py)
+    list both values. Longer-lived entries must come before shorter ones; the guide names no error for
+    the order.
   - Thinking blocks and empty text blocks cannot carry `cache_control`.
   - `system` takes a string or an array of text blocks. The Messages reference and the caching guide do
     not say whether Anthropic adds anything between several `system` blocks.
   - `input_tokens` counts only the tokens after the last breakpoint, and total input is
     `cache_read_input_tokens + cache_creation_input_tokens + input_tokens`.
-  - `usage.cache_creation` (nullable) splits the writes by lifetime into `ephemeral_5m_input_tokens` and
+  - `usage.cache_creation` splits the writes by lifetime into `ephemeral_5m_input_tokens` and
     `ephemeral_1h_input_tokens`, which sum to `cache_creation_input_tokens`. A five-minute write costs
     1.25× the base input price, a one-hour write 2×, and a cache read 0.1× (less on some models).
-  - On a stream, `message_start` carries a `Message`, whose usage type includes `cache_creation`.
-    `message_delta` usage (`MessageDeltaUsage`) has the flat counters only.
-  - Checked on 2026-12-03: the
+  - On a stream, the guide reads the usage from `message_start`. The
     [Python SDK](https://github.com/anthropics/anthropic-sdk-python/blob/main/src/anthropic/types/message_delta_usage.py)
     types `MessageDeltaUsage`'s `input_tokens`, `cache_read_input_tokens` and
-    `cache_creation_input_tokens` as optional, and its `output_tokens` as required.
+    `cache_creation_input_tokens` as optional and its `output_tokens` as required, and gives it no
+    `cache_creation` object. Its `output_tokens_details` and `server_tool_use` are outside this proposal.
   - A prompt below the model's minimum cacheable length is processed without caching and no error.
 - **OpenAI** ([Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create),
   [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)):
   - `prompt_cache_options: {mode?: "implicit" | "explicit", ttl?}` on the request, for `gpt-5.6` and later.
     The Chat Completions reference lists `ttl: "30m"` only: "Defaults to `30m`, which is currently the
-    only supported value."
-  - `prompt_cache_breakpoint: {mode: "explicit", ttl?: "30m" | "12h"}` on text, image, audio and file
-    content parts of any role.
+    only supported value." The guide documents a request-level `"12h"` for the Responses API only.
+  - `prompt_cache_breakpoint: {mode: "explicit", ttl?: "30m" | "12h"}` on content parts: text parts in
+    every role, and the image, audio and file parts that only `user` messages take.
   - At most four breakpoints are written per request. In implicit mode, that is the latest three explicit
     ones plus the implicit one.
   - `prompt_cache_retention` is deprecated in favor of `prompt_cache_options.ttl`.
   - Neither page says whether a model before `gpt-5.6` rejects or ignores `prompt_cache_options` and
-    `prompt_cache_breakpoint`. To be checked on the accept day.
-  - Checked on 2026-12-03: `assistant` content takes a string or an array of text parts. Neither page says
-    whether the model sees several text parts exactly as it sees one string of their joined text. To be
-    checked on the accept day, since an `assistant` message on which a breakpoint lands goes out as parts
-    (*Open questions*).
+    `prompt_cache_breakpoint`. The reference says only that parameter support can differ by model.
+  - `assistant` content takes a string or an array of text parts. Neither page says whether the model
+    sees several text parts exactly as it sees one string of their joined text, so *Open questions* 1
+    stays open.
   - Usage adds `prompt_tokens_details.cache_write_tokens` beside `cached_tokens`. The Chat Completions
-    `prompt_tokens_details` has no split of writes by lifetime; the guide documents one for the Responses
-    API only. To be checked on the accept day: if Chat Completions now splits them, the accept maps the
-    long part to `cache_creation_long_ttl_tokens` in §8.1.2.
+    `prompt_tokens_details` has no split of writes by lifetime. The guide documents one for the Responses
+    API only, as `input_tokens_details.cache_write_tokens_details`, so §8.1.2 maps no long part.
   - For `gpt-5.6` and later, a 30-minute write costs 1.25× the uncached input rate and a 12-hour write
     2.5×. These are the whole rate for the token, not a fee on top of input.
   - The guide describes breakpoints for the Responses API only, and the reference lists them on Chat
     Completions. This proposal follows the reference.
 - **Gemini** ([context caching](https://aistudio.google.com/docs/caching?generate-content=true)):
-  implicit caching is on by default for 2.5 and later, with no request control. Explicit caching uses the
-  `cachedContents` resource.
+  implicit caching is on by default for 2.5 and later, and the guide describes no request field to turn it
+  off. Explicit caching uses the `cachedContents` resource.
 - **Langfuse** ([token and cost tracking](https://langfuse.com/docs/observability/features/token-and-cost-tracking),
-  [built-in model prices](https://github.com/langfuse/langfuse/blob/main/worker/src/constants/default-model-prices.json)),
-  checked on 2026-12-03:
+  [built-in model prices](https://github.com/langfuse/langfuse/blob/main/worker/src/constants/default-model-prices.json)):
   - Usage keys are mutually exclusive buckets: `input` excludes every `input_*` value, and overlapping
     buckets count usage and inferred cost twice.
   - A flat usage map is stored unchanged, so its values must already be exclusive. Langfuse subtracts
-    cache counts from `input` itself only for an OpenAI-shaped usage object or OTel `gen_ai.usage.*`
-    attributes.
-  - Inferred cost prices each bucket at the model definition's price for that key.
-  - Every built-in OpenAI, Anthropic and Gemini definition that prices a cache read carries
-    `input_cache_read`, and every one that prices a cache write carries `input_cache_creation`. Other key
-    names for the same bucket carry the same price.
-  - Anthropic definitions also carry `input_cache_creation_5m` and `input_cache_creation_1h`.
-    `input_cache_creation` has the five-minute price, and `input_cache_creation_1h` the one-hour price. No
-    OpenAI or Gemini definition carries a one-hour key.
+    cache counts from `input` itself only for a usage object holding only OpenAI's usage fields, for OTel
+    `gen_ai.usage.*` or `llm.token_count.*` attributes, and in its own integrations, such as its OpenAI
+    wrapper.
+  - Inferred cost prices each bucket at the model definition's price for that exact key.
+  - The built-in OpenAI chat, Anthropic and Gemini definitions that price a cache read carry
+    `input_cache_read`, and those that price a cache write carry `input_cache_creation`. Other key names
+    for the same bucket carry the same price. No Gemini definition prices a write.
+  - Anthropic definitions that price a write also carry `input_cache_creation_5m` and
+    `input_cache_creation_1h`. `input_cache_creation` has the five-minute price, and
+    `input_cache_creation_1h` the one-hour price. No OpenAI or Gemini definition carries a one-hour key,
+    and the `gpt-5.6` and later definitions price `input_cache_creation` at 1.25× input, the 30-minute
+    rate.
   - The [API definition](https://cloud.langfuse.com/generated/api/openapi.yml) marks the observation's
     `Usage` object "Deprecated. Use usageDetails and costDetails instead." It defines `input`, `output`,
     `total`, `unit` and three cost fields, and no cache key. `usageDetails` maps any usage-type name to an
@@ -745,7 +797,7 @@ re-checked on the accept day:
 
 Two harness changes: the observability `mock_llm` takes `mapping: anthropic`, and §5.16 gains
 `expected_wire_request_at`. `calls_llm`'s `tools` key, already in use, gets a definition (above). The
-llm-provider cases use `expected_wire_request` and `expected_wire_request_includes`,
+llm-provider cases use `expected_wire_request`, `expected_wire_request_count`,
 `expected_wire_request_absent_keys`, `expected_wire_request_at`, `expected_wire_bytes_identical`,
 `expected.response.usage` and `usage_absent_keys`, `raw_check`, and `raises`.
 
@@ -759,19 +811,19 @@ augmentation cases and their ungated twins sit in fixture 118 rather than in 113
 | # | Mapping | Cases |
 |---|---|---|
 | 108 | anthropic | `prompt_cache: {automatic: true}` sends `cache_control: {type: "ephemeral"}` at the top level; with `ttl: "short"`, `{type: "ephemeral", ttl: "5m"}`; with `ttl: "long"`, `{type: "ephemeral", ttl: "1h"}`. `automatic: false`, and `ttl` alone, send no top-level `cache_control`. A call with `prompt_cache: {ttl: "medium"}`, one with a marker `{ttl: "medium"}` on a text block, and one with `prompt_cache: {automatic: "true"}`, a string, each raise `provider_invalid_request` and send nothing. A `null` counts as absent and the call is sent: `{automatic: true, ttl: null}` sends exactly `{type: "ephemeral"}` at the top level, and on a call with `prompt_cache: {ttl: "long"}`, a marker `{ttl: null}` carries `ttl: "1h"`. |
-| 109 | anthropic | Markers on a `Tool`, a `system` message, a string-content `user` message, a text block and a `tool` message: each realizes as `cache_control` where the §8.2 table puts it, and a marker's `ttl` overrides the call's. No case carries more than four markers. An unmarked string-content message keeps the string form. A marked assistant message ending in a thinking block takes the breakpoint on its last text block, and one ending in a redacted-thinking block likewise. A marked assistant message with two tool calls takes it on the second `tool_use` block, both with string content and with `[thinking, text]` content. A marked tool-call-only assistant message with `content: ""` and two tool calls takes it on the second `tool_use` block and sends no text block. A marked `user` message with a text block and then an image block takes it on the image block. A marked assistant message `[text "a", text "" signed]` takes it on `a`, since the drop removes the signed empty block. A marked message whose last block is also marked sends one `cache_control` on that block, with `ttl: "1h"`, in both orientations: the message's marker `short` and the block's `long`, and the message's `long` and the block's `short`. On a call with no `ttl`, a `short` marker merged with a marker that has none gives `ttl: "5m"`, and two markers with none give `{type: "ephemeral"}` alone. Two system messages with only the first marked send `system` as two text blocks: the first holds its text plus `\n\n` and carries `cache_control`, and the second holds its text alone. With no marked system message, `system` is a string, and so it is when a system message's `cache_breakpoint` is `null`. Two prompt-augmentation cases run for every adapter. In each, the mock's capability metadata says the model lacks native structured output, and the call passes a `response_schema` and a tool of its own, so tool coercion is unavailable; each asserts `expected_wire_request_absent_keys: [output_config, tool_choice]`, so neither the native nor the coercion path ran. In the first, a marked system message is followed by a `user` message, and `expected_wire_request_at` asserts that `system[0]` is the marked block exactly, text and `cache_control`, and that `messages` is the caller's list exactly, so the directive is not in the message list or in the marked block. In the second, the only message is a marked string-content `user` message, and `expected_wire_request_at` asserts that `messages` is exactly that message as a one-block array carrying `cache_control`, so the directive is not in the message list. Neither asserts the directive's text. |
-| 110 | anthropic | Four markers with no automatic caching are sent. Four markers with `automatic: true` are rejected before sending. Five markers that make four entries, because a marked message's last block is also marked, are sent, with one `cache_control` on that block. One request holds four other markers, a marked assistant message holding only a thinking block, and a marked signed empty text block in an assistant message. The last two send no `cache_control` and do not count: the request is sent, and its bytes equal those of the same request with those two markers removed. |
-| 111 | anthropic | Every case asserts the whole usage record: `prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_tokens`, `cache_creation_tokens` and `cache_creation_long_ttl_tokens`, each by value or by absence. `input_tokens: 20`, `cache_read_input_tokens: 1000`, `cache_creation_input_tokens: 500` give `prompt_tokens: 1520`, `cached_tokens: 1000`, `cache_creation_tokens: 500`. A response with no cache counters keeps `prompt_tokens` equal to `input_tokens`, with both cache fields absent. `cache_read_input_tokens: null` counts as not carried: `prompt_tokens` is `input_tokens` plus the write count, `total_tokens` follows from it, `cached_tokens` is absent and `cache_creation_tokens` stands. A malformed cache counter makes `prompt_tokens` and `total_tokens` not reported and its own §6 field absent, while `completion_tokens` and the sound cache field stand. With `cache_creation: {ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}`, `cache_creation_long_ttl_tokens` is `300`; with no `cache_creation` object, or `cache_creation: null`, it is absent. A streamed case takes the counts and the `cache_creation` object from `message_start`. In a second streamed case `message_delta` carries `input_tokens: null` and `cache_read_input_tokens: null`, and the record equals the first streamed case's; its `raw_check` asserts the merged `raw.usage` keeps `message_start`'s counts, as fixture 084's does, so an implementation that writes the nulls into `raw` fails. |
+| 109 | anthropic | Markers on a `Tool`, a `system` message, a string-content `user` message, a text block and a `tool` message: each realizes as `cache_control` where the §8.2 table puts it, and a marker's `ttl` overrides the call's. No case carries more than four markers. An unmarked string-content message keeps the string form. A marked assistant message ending in a thinking block takes the breakpoint on its last text block, and one ending in a redacted-thinking block likewise. A marked assistant message with two tool calls takes it on the second `tool_use` block, both with string content and with `[thinking, text]` content. A marked tool-call-only assistant message with `content: ""` and two tool calls takes it on the second `tool_use` block and sends no text block. A marked `user` message with a text block and then an image block takes it on the image block. A marked assistant message `[text "a", text "" signed]` takes it on `a`, since the drop removes the signed empty block. A marked message whose last block is also marked sends one `cache_control` on that block, with `ttl: "1h"`, in both orientations: the message's marker `short` and the block's `long`, and the message's `long` and the block's `short`. On a call with no `ttl`, a `short` marker merged with a marker that has none gives `ttl: "5m"`, and two markers with none give `{type: "ephemeral"}` alone. On a call with `prompt_cache: {ttl: "long"}`, a message marked with no `ttl` whose last block is marked `short` gives `ttl: "1h"`, since the message's marker takes the call's class. Two system messages with only the first marked send `system` as two text blocks: the first holds its text plus `\n\n` and carries `cache_control`, and the second holds its text alone. With no marked system message, `system` is a string, and so it is when a system message's `cache_breakpoint` is `null`. Three prompt-augmentation cases run for every adapter. In each, the mock's capability metadata says the model lacks native structured output, and the call passes a `response_schema` and a tool of its own, so tool coercion is unavailable; each asserts `expected_wire_request_absent_keys: [output_config, tool_choice]`, so neither the native nor the coercion path ran. In the first, a marked system message is followed by a `user` message, and `expected_wire_request_at` asserts that `system[0]` is the marked block exactly, text and `cache_control`, that `system[1]` is a text block, and that `messages` is the caller's list exactly, so the directive is in a block of its own, not in the message list or in the marked block. In the second, a marked system message is followed by an unmarked one and a `user` message: `system[0]` is the marked block exactly, its text plus `\n\n` and `cache_control`, `system[1]` is the unmarked message's block exactly, and `messages` is the caller's list exactly, so the directive comes after the caller's blocks. In the third, the only message is a marked string-content `user` message, and `expected_wire_request_at` asserts that `messages[0]` is exactly that message as a one-block array carrying `cache_control`, so the directive is not in the marked message. None asserts the directive's text. |
+| 110 | anthropic | Four markers with no automatic caching are sent. Three markers with `prompt_cache: {automatic: true, ttl: "short"}` make four entries and are sent, the top-level `cache_control` and each marker's carrying `ttl: "5m"`. Four markers with `automatic: true` are rejected before sending. Five markers that make four entries, because a marked message's last block is also marked, are sent, with one `cache_control` on that block. One request holds four other markers, a marked assistant message holding only a thinking block, placed after an unmarked message, and a marked signed empty text block in an assistant message. The last two send no `cache_control` and do not count: the request is sent, and its bytes equal those of the same request with those two markers removed. |
+| 111 | anthropic | Every case asserts the whole usage record: `prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_tokens`, `cache_creation_tokens` and `cache_creation_long_ttl_tokens`, each by value or by absence. `input_tokens: 20`, `cache_read_input_tokens: 1000`, `cache_creation_input_tokens: 500` give `prompt_tokens: 1520`, `cached_tokens: 1000`, `cache_creation_tokens: 500`. A response with no cache counters keeps `prompt_tokens` equal to `input_tokens`, with both cache fields absent. `cache_read_input_tokens: null` counts as not carried: `prompt_tokens` is `input_tokens` plus the write count, `total_tokens` follows from it, `cached_tokens` is absent and `cache_creation_tokens` stands. A malformed cache counter makes `prompt_tokens` and `total_tokens` not reported and its own §6 field absent, while `completion_tokens` and the sound cache field stand. With `cache_creation: {ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}`, `cache_creation_long_ttl_tokens` is `300`; with no `cache_creation` object, with `cache_creation: null`, or with an object that has no `ephemeral_1h_input_tokens`, it is absent. A streamed case takes the counts and the `cache_creation` object from `message_start`. In a second streamed case `message_delta` carries `input_tokens: null` and `cache_read_input_tokens: null`, and the record equals the first streamed case's; its `raw_check` asserts the merged `raw.usage` keeps `message_start`'s counts, as fixture 084's does, so an implementation that writes the nulls into `raw` fails. |
 | 112 | openai | Each case that sends a request asserts the exact `prompt_cache_options` object or its absence. `prompt_cache: {automatic: false, ttl: "short"}` sends `{mode: "explicit", ttl: "30m"}`. `{ttl: "short"}` alone sends `{ttl: "30m"}`, with no `mode`. `{automatic: false, ttl: "long"}` sends `{mode: "explicit"}`, with no `ttl`. `{ttl: "long"}` alone sends no `prompt_cache_options`. `{automatic: true}` and `{automatic: true, ttl: "long"}` send no `prompt_cache_options`, and `{automatic: true, ttl: "short"}` sends `{ttl: "30m"}`, with no `mode`. No `prompt_cache` sends no `prompt_cache_options`. A call with `prompt_cache: {ttl: "medium"}`, and one with `prompt_cache: {automatic: "true"}`, a string, each raise `provider_invalid_request` and send nothing. |
-| 113 | openai | A marked text block and a marked image block carry `prompt_cache_breakpoint: {mode: "explicit"}`, with `ttl: "30m"` where the marker says `short`. In a call with `prompt_cache: {ttl: "long"}`, a marker with no `ttl` of its own carries `ttl: "12h"`, and so does a marker `{ttl: null}`. A marked string-content message goes out as a one-part array, for each of `system`, `user`, `assistant` and `tool`. An assistant message with two text blocks, `"a"` and `"b"`, the first marked, sends two text parts with the breakpoint on the first only, and the same message unmarked sends `content: "ab"`. The same message marked as a whole sends two parts with the breakpoint on the second. A marked assistant message with a text block and two tool calls takes the breakpoint on its text part. A marked assistant message `[text "a", text "" signed]`, and one `[text "a", thinking]`, each take the breakpoint on `a`'s part. A marked message whose last block is also marked sends one `prompt_cache_breakpoint` on that part, with `ttl: "12h"`, in both orientations of `short` and `long`. On a call with no `ttl`, a `short` marker merged with a marker that has none gives `ttl: "30m"`, and two markers with none give `{mode: "explicit"}` alone. Five markers on five parts are all sent, and the request is not rejected. One request holds a marked tool-call-only assistant message with `content: ""`, a marked assistant message holding only a thinking block and tool calls, a marker on a `Tool`, and a marker on a signed empty text block followed by an unmarked text block. None of them sends anything: the request's bytes equal those of the same request with those markers removed, so an assistant message on which no breakpoint lands keeps its unmarked form. A call whose only marker sits on a `Tool`, with `{ttl: "medium"}`, raises `provider_invalid_request` and sends nothing. |
+| 113 | openai | A marked text block and a marked image block carry `prompt_cache_breakpoint: {mode: "explicit"}`, with `ttl: "30m"` where the marker says `short`. In a call with `prompt_cache: {ttl: "long"}`, a marker with no `ttl` of its own carries `ttl: "12h"`, and so does a marker `{ttl: null}`. A marked string-content message goes out as a one-part array, for each of `system`, `user`, `assistant` and `tool`. An assistant message with two text blocks, `"a"` and `"b"`, the first marked, sends two text parts with the breakpoint on the first only, and the same message unmarked sends `content: "ab"`. The same message marked as a whole sends two parts with the breakpoint on the second. A marked assistant message with a text block and two tool calls takes the breakpoint on its text part. A marked assistant message `[text "a", text "" signed]`, and one `[text "a", thinking]`, each take the breakpoint on `a`'s part. A marked message whose last block is also marked sends one `prompt_cache_breakpoint` on that part, with `ttl: "12h"`, in both orientations of `short` and `long`. On a call with no `ttl`, a `short` marker merged with a marker that has none gives `ttl: "30m"`, and two markers with none give `{mode: "explicit"}` alone. On a call with `prompt_cache: {ttl: "long"}`, a message marked with no `ttl` whose last block is marked `short` gives `ttl: "12h"`. Five markers on five parts are all sent, and the request is not rejected. One request holds a marked tool-call-only assistant message with `content: ""`, a marked assistant message holding only a thinking block and tool calls, a marker on a `Tool`, and a marker on a signed empty text block followed by an unmarked text block. None of them sends anything: the request's bytes equal those of the same request with those markers removed, so an assistant message on which no breakpoint lands keeps its unmarked form. A call whose only marker sits on a `Tool`, with `{ttl: "medium"}`, raises `provider_invalid_request` and sends nothing. |
 | 114 | openai | Usage: `prompt_tokens_details: {cached_tokens: 800, cache_write_tokens: 200}` gives `cached_tokens: 800` and `cache_creation_tokens: 200`, with `cache_creation_long_ttl_tokens` absent. `cache_write_tokens: 0` gives `cache_creation_tokens: 0`. |
 | 115 | gemini | One request carries `prompt_cache` with both subfields, markers on a message, a block and a tool, and a marker on a signed empty text block. Its bytes equal those of the same request with no `prompt_cache` and no markers, so nothing changes on the wire, and the signed block is sent with its signature as unmarked. A call with `prompt_cache: {ttl: "medium"}`, one with `prompt_cache: {automatic: "true"}`, a string, and one with a marker `{ttl: "medium"}` each raise `provider_invalid_request` and send nothing, though Gemini sends nothing for any of these settings. |
-| 116 | anthropic | Managed fields. With `automatic: true`, an extras `cache_control` equal to the produced one is a no-op, and a conflicting one is rejected before sending. With no `prompt_cache`, with `{automatic: false}`, and with `{ttl: "short"}` alone, the mapping produces no top-level `cache_control`, and an extras `cache_control` is sent verbatim. |
+| 116 | anthropic | Managed fields. With `automatic: true`, an extras `cache_control` equal to the produced one is a no-op, and a conflicting one is rejected before sending. With no `prompt_cache`, with `{automatic: false}`, and with `{ttl: "short"}` alone, the mapping produces no top-level `cache_control`, and an extras `cache_control` is sent verbatim. With no `prompt_cache`, an extras `cache_control` and four markers that land are sent: the extras value does not count toward the four-breakpoint limit. |
 | 117 | openai | Managed fields. With `{automatic: false}`, an extras `prompt_cache_options` equal to the produced one is a no-op, and a conflicting one is rejected before sending. With no `prompt_cache`, with `{automatic: true}` alone, and with `{ttl: "long"}` alone, the mapping produces no `prompt_cache_options`, and an extras one is sent verbatim. An extras `prompt_cache_key` rides untouched. |
-| 118 | openai | Four cases, in two pairs on the same inputs, as fixture 027 has. In each, the mock's capability metadata says the server lacks `response_format`, and the call passes a `response_schema`. The first pair's call passes a marked string-content system message and then a `user` message. Its case gated on `llm_prompt_augmentation_fallback` asserts `expected_wire_request_absent_keys: [response_format]`, so the native path did not run, and asserts with `expected_wire_request_at` that `messages[0]` is the marked message exactly, a one-part array carrying its breakpoint, and that `messages[2]` is the `user` message exactly, so the directive's own message sits directly after the marked one. Its ungated case asserts the same `messages[0]`, which holds on either path. The second pair's call passes an unmarked string-content system message, a marked one, and a `user` message. Its gated case asserts the same absent key, that `messages[0]` is the unmarked message exactly as its string and `messages[1]` the marked one exactly as a one-part array carrying its breakpoint, and that `messages[3]` is the `user` message, so the directive neither extended the unmarked message nor went before the marked one. Its ungated case asserts the same `messages[0]` and `messages[1]`. |
+| 118 | openai | Six cases, in three pairs on the same inputs, as fixture 027 has. In each, the mock's capability metadata says the server lacks `response_format`, and the call passes a `response_schema`. The first pair's call passes a marked string-content system message and then a `user` message. Its case gated on `llm_prompt_augmentation_fallback` asserts `expected_wire_request_absent_keys: [response_format]`, so the native path did not run, and asserts with `expected_wire_request_at` that `messages[0]` is the marked message exactly, a one-part array carrying its breakpoint, that `messages[1]` is a system message, and that `messages[2]` is the `user` message exactly, so the directive's own system message sits directly after the marked one. Its ungated case asserts the same `messages[0]`, which holds on either path. The second pair's call passes an unmarked string-content system message, a marked one, and a `user` message. Its gated case asserts the same absent key, that `messages[0]` is the unmarked message exactly as its string and `messages[1]` the marked one exactly as a one-part array carrying its breakpoint, that `messages[2]` is a system message, and that `messages[3]` is the `user` message, so the directive neither extended the unmarked message nor went before the marked one. Its ungated case asserts the same `messages[0]` and `messages[1]`. The third pair's call passes a marked system message, an unmarked one, and a `user` message. Its gated case asserts the same absent key, that `messages[0]` is the marked message exactly as a one-part array carrying its breakpoint, `messages[1]` a system message, `messages[2]` the unmarked message exactly as its string, and `messages[3]` the `user` message, so the directive sits directly after the last marked system message, not after the last system message. Its ungated case asserts the same `messages[0]`. |
 | observability 028 | (none) | Adds `rejects_reserved_oa_name_cache_breakpoints`: caller metadata with the bare key `cache_breakpoints` is rejected at the `invoke()` boundary. |
-| observability 162 | openai, anthropic | Langfuse usage keys, asserted on the Generation's `usageDetails`, and every case lists `usage` in the Generation's `absent_keys`. Under `mapping: openai`: `prompt_tokens: 1000` with `cached_tokens: 600` and `cache_write_tokens: 300`, and `completion_tokens: 5`, render `{input: 100, input_cache_read: 600, input_cache_creation: 300, output: 5, total: 1005}`, with `input_cache_creation_1h` absent, and the span carries `openarmature.llm.usage.prompt_tokens: 1000`, `openarmature.llm.cache_read.input_tokens: 600` and `openarmature.llm.cache_creation.input_tokens: 300`. With `cached_tokens: 800` alone, `input` is `200`, `input_cache_read` is `800`, and `input_cache_creation` is absent. With `prompt_tokens` not reported, `cached_tokens: 800`, `completion_tokens: 5` and `total_tokens: 1005`, `input` is absent, `input_cache_read` is `800`, `output` is `5` and `total` is `1005`. With `prompt_tokens: 100` and `cached_tokens: 800`, `input` is omitted and `input_cache_read` is `800`. With no cache counters at all, `prompt_tokens: 100` and `completion_tokens: 5` render `{input: 100, output: 5, total: 105}`, and `usageDetails_absent_keys` lists `input_cache_read`, `input_cache_creation` and `input_cache_creation_1h`, so a mapping that sends a not-reported count as `0` fails. With `prompt_tokens: 100`, `cached_tokens: 0`, `cache_write_tokens: 0` and `completion_tokens: 5`, the Generation renders `{input: 100, input_cache_read: 0, input_cache_creation: 0, output: 5, total: 105}`, so a mapping that drops a reported zero fails. A call with `prompt_cache: {automatic: false, ttl: "long"}` and a marked message, whose mock reports `prompt_tokens: 1000`, `cache_write_tokens: 300` and `completion_tokens: 5`, renders `{input: 700, input_cache_creation: 300, output: 5, total: 1005}`, with `input_cache_read` and `input_cache_creation_1h` absent, so the mapping does not infer a lifetime split the provider did not report. Every OpenAI case asserts `openarmature.llm.cache_creation.long_ttl.input_tokens` absent from the span. Under `mapping: anthropic`, `input_tokens: 20`, `cache_read_input_tokens: 1000` and `cache_creation_input_tokens: 500` split as `{ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}`, and `output_tokens: 5`, render `{input: 20, input_cache_read: 1000, input_cache_creation: 200, input_cache_creation_1h: 300, output: 5, total: 1525}`, and the span carries `openarmature.llm.usage.prompt_tokens: 1520`, `openarmature.llm.cache_read.input_tokens: 1000`, `openarmature.llm.cache_creation.input_tokens: 500` and `openarmature.llm.cache_creation.long_ttl.input_tokens: 300`. |
-| observability 163 | openai | Cache settings. A call with `config: {prompt_cache: {automatic: false, ttl: "long"}}`, a marked `Tool` at index 0, a marked message at index 0 and a marked text block at `messages[1].content[1]` emits `openarmature.llm.request.prompt_cache.automatic: false`, `openarmature.llm.request.prompt_cache.ttl: "long"` and `openarmature.llm.request.cache_breakpoints: ["tools[0]", "messages[0]", "messages[1].content[1]"]` with `disable_provider_payload` at its default. Its Langfuse generation carries `modelParameters.prompt_cache_automatic: false`, `modelParameters.prompt_cache_ttl: "long"` and `metadata.cache_breakpoints` with the same list, and its `LlmCompletionEvent` carries `prompt_cache: {automatic: false, ttl: "long"}` and the same `cache_breakpoints`. A call with `{ttl: "short"}` alone emits the `ttl` attribute and `modelParameters.prompt_cache_ttl` only, and its event's `prompt_cache` is exactly `{ttl: "short"}`. A call marking `messages[1].content[0]` and `messages[1]` lists `["messages[1].content[0]", "messages[1]"]`. A call with neither settings nor markers emits none of the three attributes and none of the three Langfuse fields, and its event carries `prompt_cache: {}` and `cache_breakpoints: []`. A call with `disable_genai_semconv: true` and a `temperature` still emits all three attributes, and its span carries no `gen_ai.request.temperature`, which shows the flag took effect. A call whose only marker sits on a `Tool` still emits `cache_breakpoints: ["tools[0]"]`; fixture 113 covers what the wire carries for it. With `disable_provider_payload: false`, a call with a marked message and a marked block leaves the marker out of both payload surfaces: each entry of its event's `input_messages`, and each message of its span's `openarmature.llm.input.messages` (`attribute_parses_as_messages`), lists `cache_breakpoint` in `absent_keys`, on the message and on each content block. A marked call whose mock returns HTTP 400 fails; its error span and failed generation still carry its settings and locators, and its `LlmFailedEvent` carries its `prompt_cache` and `cache_breakpoints`. A call with `prompt_cache: {automatic: false, ttl: "medium"}` is rejected before sending, and its `LlmFailedEvent`'s `prompt_cache` is exactly `{automatic: false}`. Whether a call rejected before sending gets a span is open, so this case asserts only the event, as fixture 161's pre-send case does. A case gated on `llm_prompt_augmentation_fallback` runs with a mock whose capability metadata says the server lacks `response_format`. Its call passes a `response_schema`, a marked string-content system message and then a marked string-content `user` message. The span and the `LlmCompletionEvent` carry `cache_breakpoints: ["messages[0]", "messages[2]"]`, and the event's `input_messages` is exactly the system message, a system message whose content is `<any-string>`, and the `user` message, so each locator names the message it marked in the list as sent. |
+| observability 162 | openai, anthropic | Langfuse usage keys, asserted on the Generation's `usageDetails`, and every case lists `usage` in the Generation's `absent_keys`. Under `mapping: openai`: `prompt_tokens: 1000` with `cached_tokens: 600` and `cache_write_tokens: 300`, and `completion_tokens: 5`, render `{input: 100, input_cache_read: 600, input_cache_creation: 300, output: 5, total: 1005}`, with `input_cache_creation_1h` absent, and the span carries `openarmature.llm.usage.prompt_tokens: 1000`, `openarmature.llm.cache_read.input_tokens: 600` and `openarmature.llm.cache_creation.input_tokens: 300`. With `cached_tokens: 800` alone, `input` is `200`, `input_cache_read` is `800`, and `input_cache_creation` is absent. With `prompt_tokens` not reported, `cached_tokens: 800`, `completion_tokens: 5` and `total_tokens: 1005`, `input` is absent, `input_cache_read` is `800`, `output` is `5` and `total` is `1005`. With `prompt_tokens: 100` and `cached_tokens: 800`, `input` is omitted and `input_cache_read` is `800`. With no cache counters at all, `prompt_tokens: 100` and `completion_tokens: 5` render `{input: 100, output: 5, total: 105}`, and `usageDetails_absent_keys` lists `input_cache_read`, `input_cache_creation` and `input_cache_creation_1h`, so a mapping that sends a not-reported count as `0` fails. With `prompt_tokens: 100`, `cached_tokens: 0`, `cache_write_tokens: 0` and `completion_tokens: 5`, the Generation renders `{input: 100, input_cache_read: 0, input_cache_creation: 0, output: 5, total: 105}`, so a mapping that drops a reported zero fails. A call with `prompt_cache: {automatic: false, ttl: "long"}` and a marked message, whose mock reports `prompt_tokens: 1000`, `cache_write_tokens: 300` and `completion_tokens: 5`, renders `{input: 700, input_cache_creation: 300, output: 5, total: 1005}`, with `input_cache_read` and `input_cache_creation_1h` absent, so the mapping does not infer a lifetime split the provider did not report. Every OpenAI case asserts `openarmature.llm.cache_creation.long_ttl.input_tokens` absent from the span, and every case lists `input_cache_creation_5m` among the Generation's absent `usageDetails` keys, so a mapping that sends the same writes under a second key fails. Under `mapping: anthropic`, `input_tokens: 20`, `cache_read_input_tokens: 1000` and `cache_creation_input_tokens: 500` split as `{ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 300}`, and `output_tokens: 5`, render `{input: 20, input_cache_read: 1000, input_cache_creation: 200, input_cache_creation_1h: 300, output: 5, total: 1525}`, and the span carries `openarmature.llm.usage.prompt_tokens: 1520`, `openarmature.llm.cache_read.input_tokens: 1000`, `openarmature.llm.cache_creation.input_tokens: 500` and `openarmature.llm.cache_creation.long_ttl.input_tokens: 300`. A second Anthropic case reports more long-lifetime writes than writes: `cache_creation_input_tokens: 300` with `ephemeral_1h_input_tokens: 500`. `input_cache_creation` is omitted, since its subtraction comes out negative, and `input_cache_creation_1h` is `500`. |
+| observability 163 | openai | Cache settings. A call with `config: {prompt_cache: {automatic: false, ttl: "long"}}`, a marked `Tool` at index 0, a marked message at index 0 and a marked text block at `messages[1].content[1]` emits `openarmature.llm.request.prompt_cache.automatic: false`, `openarmature.llm.request.prompt_cache.ttl: "long"` and `openarmature.llm.request.cache_breakpoints: ["tools[0]", "messages[0]", "messages[1].content[1]"]` with `disable_provider_payload` at its default. Its Langfuse generation carries `modelParameters.prompt_cache_automatic: false`, `modelParameters.prompt_cache_ttl: "long"` and `metadata.cache_breakpoints` with the same list, and its `LlmCompletionEvent` carries `prompt_cache: {automatic: false, ttl: "long"}` and the same `cache_breakpoints`. A call with `{ttl: "short"}` alone emits the `ttl` attribute and `modelParameters.prompt_cache_ttl` only, and its event's `prompt_cache` is exactly `{ttl: "short"}`. A call with `{automatic: true, ttl: null}` emits the `automatic` attribute and `modelParameters.prompt_cache_automatic` only, and its event's `prompt_cache` is exactly `{automatic: true}`, since a `null` subfield counts as absent. A call marking `messages[1].content[0]` and `messages[1]` lists `["messages[1].content[0]", "messages[1]"]`. A call with neither settings nor markers emits none of the three attributes and none of the three Langfuse fields, and its event carries `prompt_cache: {}` and `cache_breakpoints: []`. A call with `disable_genai_semconv: true` and a `temperature` still emits all three attributes, and its span carries no `gen_ai.request.temperature`, which shows the flag took effect. A call whose only marker sits on a `Tool` still emits `cache_breakpoints: ["tools[0]"]`; fixture 113 covers what the wire carries for it. With `disable_provider_payload: false`, a call with a marked message and a marked block leaves the marker out of both payload surfaces: each entry of its event's `input_messages`, and each message of its span's `openarmature.llm.input.messages` (`attribute_parses_as_messages`), lists `cache_breakpoint` in `absent_keys`, on the message and on each content block. A marked call whose mock returns HTTP 400 fails; its error span and failed generation still carry its settings and locators, and its `LlmFailedEvent` carries its `prompt_cache` and `cache_breakpoints`. A call with `prompt_cache: {automatic: false, ttl: "medium"}` is rejected before sending, and its `LlmFailedEvent`'s `prompt_cache` is exactly `{automatic: false}`. Whether a call rejected before sending gets a span is open, so this case asserts only the event, as fixture 161's pre-send case does. A case gated on `llm_prompt_augmentation_fallback` runs with a mock whose capability metadata says the server lacks `response_format`. Its call passes a `response_schema`, a marked string-content system message and then a marked string-content `user` message. The span and the `LlmCompletionEvent` carry `cache_breakpoints: ["messages[0]", "messages[2]"]`, and the event's `input_messages` is exactly the system message, a system message whose content is `<any-string>`, and the `user` message, so each locator names the message it marked in the list as sent. |
 
 Fixture 084 changes: its mock usage carries both Anthropic cache counters at `0`, so it now asserts
 `cached_tokens: 0` and `cache_creation_tokens: 0`, and its `usage_absent_keys` becomes
@@ -779,6 +831,11 @@ Fixture 084 changes: its mock usage carries both Anthropic cache counters at `0`
 promoted to the §6 cache fields" is rewritten, and in its md so are the *Cases* paragraph, which lists the
 usage without the cache fields, the sections-exercised bullet that says the counts are not promoted, and
 the matching failure bullet: the counts are now promoted.
+
+Fixture 090's `usage_absent_keys` gains `cache_creation_long_ttl_tokens`, which §8.3.2 leaves absent.
+Fixture 001's harness note says that in a `calls:` document the root mock responses serve every call's
+requests in call order, and a call rejected before sending consumes none; fixtures 110, 113 and 115 put
+their rejected calls last on that basis.
 
 Observability fixtures 040 and 042 keep their assertions. Their notes that §8.1.2 leaves
 `cache_creation_tokens` absent change to say the mock reports no `cache_write_tokens`, and 040's
@@ -863,7 +920,7 @@ assert `usageDetails` where they asserted `usage`, and the four named predicates
   the same text marked or unmarked, whatever OpenAI does with several parts. But every marker on the
   message would land at the end of the joined text, so a marker on an earlier block would cache past the
   point the caller marked. The mapping does what the caller marked, and whether OpenAI shows several parts
-  as it shows their joined text is an accept-day check.
+  as it shows their joined text is left open (*Open questions*).
 - **Fixing where the prompt-augmentation directive goes in every request.** Requiring it in `system` would
   let fixtures assert its position, but would take away the message-list placement §8.2.5.1 allows today
   and give the caller nothing. What a caller needs is that the elements it marked go out as written, and
@@ -901,12 +958,13 @@ assert `usageDetails` where they asserted `usage`, and the four named predicates
 ## Open questions
 
 1. **If OpenAI shows several assistant text parts differently from their joined text.** An `assistant`
-   message on which a breakpoint lands goes out as parts, and an unmarked one as the joined string (§8.1). The accept-day
-   check (*Vendor facts*) confirms the model sees the two the same. If it does not, marking would change
-   what the model reads, against §3's rule that a marker affects cost only. Two ways out, to be chosen only
-   if the check fails: send every `assistant` message with a block list as parts, marked or not, so the
-   form never depends on a marker, at the cost of changing unmarked wire bytes and fixtures 043, 053 and
-   107; or revisit how a marked `assistant` message goes out.
+   message on which a breakpoint lands goes out as parts, and an unmarked one as the joined string (§8.1).
+   No OpenAI page says whether the model sees the two the same (*Vendor facts*, re-checked on
+   2026-12-05). If it does not, marking would change what the model reads, against §3's rule that a marker
+   affects cost only. Two ways out, to be chosen only if a difference is shown: send every `assistant`
+   message with a block list as parts, marked or not, so the form never depends on a marker, at the cost
+   of changing unmarked wire bytes and fixtures 043, 053 and 107; or revisit how a marked `assistant`
+   message goes out.
 
 ## Out of scope
 

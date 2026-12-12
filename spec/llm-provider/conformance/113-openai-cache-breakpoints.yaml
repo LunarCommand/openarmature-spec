@@ -1,0 +1,645 @@
+# OpenAI cache breakpoints: llm-provider §3 *Cache breakpoints*, §3.1.1,
+# §3.1.2, §4, §8.1.1 *Cache breakpoints* and §8.1.1.1 (proposal 0129).
+#
+# A cache_breakpoint marker realizes as prompt_cache_breakpoint: {mode:
+# explicit, ttl?} on an OpenAI content part. Its ttl is "30m" for the short
+# class and "12h" for the long class, taken from the marker or, when the
+# marker has none, from the call's prompt_cache.ttl. A null ttl counts as
+# absent. With no class, the breakpoint carries no ttl.
+#
+# - A marked text or image block's part carries the breakpoint.
+# - A marked message with non-empty string content goes out as a one-part
+#   array, for system, user, assistant and tool.
+# - A marked message with a block list takes the breakpoint on its last
+#   content part, after the thinking strip and the §3.1.7 drop.
+# - An unmarked assistant message joins its text blocks with no separator.
+#   When a breakpoint lands on it, it sends one text part per text block, so
+#   a marker on the first block stays on the first part.
+# - Markers that land on one part make one breakpoint, with the longest
+#   class any of them has (§3 *Markers on one element*).
+# - Every breakpoint is sent: five markers on five parts are not rejected.
+#
+# calls[12] and calls[13] check the markers that land nowhere: a marked
+# tool-call-only assistant message, a marked assistant message holding only
+# a thinking block and tool calls, a marker on a Tool, and a marker on a
+# signed empty text block that the drop removes. calls[12] holds all four and
+# calls[13] is the same request with them removed. The two requests MUST be
+# byte-identical (expected_wire_bytes_identical), which checks that the
+# markers send nothing without fixing the content form the spec leaves open
+# for an assistant message with tool calls and no content.
+#
+# calls[14] merges a message marker with no ttl and a short block marker on a
+# call with prompt_cache {ttl: long}: the message's marker takes the call's
+# class, so the one breakpoint carries "12h".
+#
+# calls[15] carries a marker {ttl: medium} on a Tool, its only marker, and is
+# rejected before sending with provider_invalid_request (§4, §3 *A malformed
+# marker*).
+#
+# No `mapping` key: the §8.1 OpenAI-compatible mapping. The harness note in
+# fixture 001's header defines `calls:`, the wire assertions and
+# expected_wire_bytes_identical. Each request sent consumes the next entry of
+# the root mock_provider.responses, so the list holds one response for each of
+# calls[0] to calls[14]. A call rejected before sending consumes none.
+# calls[15] comes last, so a request it wrongly sends finds no response left
+# and fails, as under the pre-send-reject convention.
+
+mock_provider:
+  responses:
+    - status: 200
+      body:
+        id: cc-113-00
+        object: chat.completion
+        created: 1700000000
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-01
+        object: chat.completion
+        created: 1700000001
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-02
+        object: chat.completion
+        created: 1700000002
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-03
+        object: chat.completion
+        created: 1700000003
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-04
+        object: chat.completion
+        created: 1700000004
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-05
+        object: chat.completion
+        created: 1700000005
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-06
+        object: chat.completion
+        created: 1700000006
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-07
+        object: chat.completion
+        created: 1700000007
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-08
+        object: chat.completion
+        created: 1700000008
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-09
+        object: chat.completion
+        created: 1700000009
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-10
+        object: chat.completion
+        created: 1700000010
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-11
+        object: chat.completion
+        created: 1700000011
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-12
+        object: chat.completion
+        created: 1700000012
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-13
+        object: chat.completion
+        created: 1700000013
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-14
+        object: chat.completion
+        created: 1700000014
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+
+calls:
+  # calls[0]: marked text and image blocks. A marker with no ttl, on a call
+  # with no prompt_cache, gives {mode: explicit}; a marker {ttl: short} adds
+  # ttl: "30m".
+  - operation: complete
+    messages:
+      - role: user
+        content:
+          - {type: text, text: "Compare these two charts.", cache_breakpoint: {}}
+          - type: image
+            source: {type: url, url: "https://example.invalid/chart-a.png"}
+            cache_breakpoint: {ttl: short}
+          - {type: text, text: "The second chart is newer.", cache_breakpoint: {ttl: short}}
+          - type: image
+            source: {type: url, url: "https://example.invalid/chart-b.png"}
+            cache_breakpoint: {}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Compare these two charts.", prompt_cache_breakpoint: {mode: explicit}}
+            - type: image_url
+              image_url: {url: "https://example.invalid/chart-a.png"}
+              prompt_cache_breakpoint: {mode: explicit, ttl: "30m"}
+            - {type: text, text: "The second chart is newer.", prompt_cache_breakpoint: {mode: explicit, ttl: "30m"}}
+            - type: image_url
+              image_url: {url: "https://example.invalid/chart-b.png"}
+              prompt_cache_breakpoint: {mode: explicit}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[1]: prompt_cache: {ttl: long}. A marker with no ttl of its own, and
+  # a marker {ttl: null}, each take "12h" from the call. {ttl: long} alone
+  # sends no prompt_cache_options (fixture 112).
+  - operation: complete
+    messages:
+      - role: user
+        content:
+          - {type: text, text: "Here is the handbook.", cache_breakpoint: {}}
+          - {type: text, text: "Here is the appendix.", cache_breakpoint: {ttl: null}}
+          - {type: text, text: "Which section covers leave?"}
+    config:
+      prompt_cache: {ttl: long}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Here is the handbook.", prompt_cache_breakpoint: {mode: explicit, ttl: "12h"}}
+            - {type: text, text: "Here is the appendix.", prompt_cache_breakpoint: {mode: explicit, ttl: "12h"}}
+            - {type: text, text: "Which section covers leave?"}
+    expected_wire_request_absent_keys: [prompt_cache_options]
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[2]: a marked string-content message of each role goes out as a
+  # one-part array. The unmarked messages keep the string form.
+  - operation: complete
+    messages:
+      - {role: system, content: "You are terse.", cache_breakpoint: {}}
+      - {role: user, content: "Hi.", cache_breakpoint: {}}
+      - {role: assistant, content: "Hello.", cache_breakpoint: {}}
+      - {role: user, content: "Weather in Oslo?"}
+      - role: assistant
+        content: "Checking."
+        tool_calls:
+          - {id: call_1, name: get_weather, arguments: {city: Oslo}}
+      - {role: tool, tool_call_id: call_1, content: "12C, clear.", cache_breakpoint: {}}
+    tools:
+      - name: get_weather
+        description: "Current weather for a city."
+        parameters: {type: object, properties: {city: {type: string}}, required: [city]}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - role: system
+          content: [{type: text, text: "You are terse.", prompt_cache_breakpoint: {mode: explicit}}]
+        - role: user
+          content: [{type: text, text: "Hi.", prompt_cache_breakpoint: {mode: explicit}}]
+        - role: assistant
+          content: [{type: text, text: "Hello.", prompt_cache_breakpoint: {mode: explicit}}]
+        - {role: user, content: "Weather in Oslo?"}
+        - role: assistant
+          content: "Checking."
+          tool_calls:
+            - {id: call_1, type: function, function: {name: get_weather, arguments: '{"city":"Oslo"}'}}
+        - role: tool
+          tool_call_id: call_1
+          content: [{type: text, text: "12C, clear.", prompt_cache_breakpoint: {mode: explicit}}]
+      tools:
+        - type: function
+          function:
+            name: get_weather
+            description: "Current weather for a city."
+            parameters: {type: object, properties: {city: {type: string}}, required: [city]}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[3]: an assistant message with two text blocks, the first marked.
+  # It sends two text parts, the breakpoint on the first only.
+  - operation: complete
+    messages:
+      - {role: user, content: "Describe the plan."}
+      - role: assistant
+        content:
+          - {type: text, text: "First part.", cache_breakpoint: {}}
+          - {type: text, text: "Second part."}
+      - {role: user, content: "Go on."}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Describe the plan."}
+        - role: assistant
+          content:
+            - {type: text, text: "First part.", prompt_cache_breakpoint: {mode: explicit}}
+            - {type: text, text: "Second part."}
+        - {role: user, content: "Go on."}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[4]: the same assistant message unmarked. Its text blocks join in
+  # order into one string with no separator.
+  - operation: complete
+    messages:
+      - {role: user, content: "Describe the plan."}
+      - role: assistant
+        content:
+          - {type: text, text: "First part."}
+          - {type: text, text: "Second part."}
+      - {role: user, content: "Go on."}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Describe the plan."}
+        - {role: assistant, content: "First part.Second part."}
+        - {role: user, content: "Go on."}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[5]: the same assistant message marked as a whole. It sends two text
+  # parts, the breakpoint on the second, its last content part.
+  - operation: complete
+    messages:
+      - {role: user, content: "Describe the plan."}
+      - role: assistant
+        cache_breakpoint: {}
+        content:
+          - {type: text, text: "First part."}
+          - {type: text, text: "Second part."}
+      - {role: user, content: "Go on."}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Describe the plan."}
+        - role: assistant
+          content:
+            - {type: text, text: "First part."}
+            - {type: text, text: "Second part.", prompt_cache_breakpoint: {mode: explicit}}
+        - {role: user, content: "Go on."}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[6]: a marked assistant message with a text block and two tool
+  # calls. Tool calls are not content parts, so the breakpoint goes on the
+  # text part.
+  - operation: complete
+    messages:
+      - {role: user, content: "Weather in Oslo and Bergen?"}
+      - role: assistant
+        cache_breakpoint: {}
+        content:
+          - {type: text, text: "Checking both cities."}
+        tool_calls:
+          - {id: call_1, name: get_weather, arguments: {city: Oslo}}
+          - {id: call_2, name: get_weather, arguments: {city: Bergen}}
+      - {role: tool, tool_call_id: call_1, content: "12C, clear."}
+      - {role: tool, tool_call_id: call_2, content: "9C, rain."}
+    tools:
+      - name: get_weather
+        description: "Current weather for a city."
+        parameters: {type: object, properties: {city: {type: string}}, required: [city]}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Weather in Oslo and Bergen?"}
+        - role: assistant
+          content:
+            - {type: text, text: "Checking both cities.", prompt_cache_breakpoint: {mode: explicit}}
+          tool_calls:
+            - {id: call_1, type: function, function: {name: get_weather, arguments: '{"city":"Oslo"}'}}
+            - {id: call_2, type: function, function: {name: get_weather, arguments: '{"city":"Bergen"}'}}
+        - {role: tool, tool_call_id: call_1, content: "12C, clear."}
+        - {role: tool, tool_call_id: call_2, content: "9C, rain."}
+      tools:
+        - type: function
+          function:
+            name: get_weather
+            description: "Current weather for a city."
+            parameters: {type: object, properties: {city: {type: string}}, required: [city]}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[7]: a marked assistant message [text "Result ready.", signed empty
+  # text]. The drop removes the signed empty block, so the breakpoint lands on
+  # the first block's part.
+  - operation: complete
+    messages:
+      - {role: user, content: "Run the check."}
+      - role: assistant
+        cache_breakpoint: {}
+        content:
+          - {type: text, text: "Result ready."}
+          - {type: text, text: "", signature: "sig-g-empty"}
+      - {role: user, content: "Summarize it."}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Run the check."}
+        - role: assistant
+          content:
+            - {type: text, text: "Result ready.", prompt_cache_breakpoint: {mode: explicit}}
+        - {role: user, content: "Summarize it."}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[8]: a marked assistant message [text "Result ready.", thinking].
+  # The thinking strip removes the thinking block, so the breakpoint lands on
+  # the text block's part.
+  - operation: complete
+    messages:
+      - {role: user, content: "Run the check."}
+      - role: assistant
+        cache_breakpoint: {}
+        content:
+          - {type: text, text: "Result ready."}
+          - {type: thinking, text: "Checked the inputs.", signature: "sig-a-think"}
+      - {role: user, content: "Summarize it."}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - {role: user, content: "Run the check."}
+        - role: assistant
+          content:
+            - {type: text, text: "Result ready.", prompt_cache_breakpoint: {mode: explicit}}
+        - {role: user, content: "Summarize it."}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[9]: a marked message whose last block is also marked, in both
+  # orientations, on a call with no prompt_cache. The first user message's
+  # marker is short and its last block's long; the second's are the other
+  # way round. Each sends one breakpoint, on the last part, with ttl: "12h".
+  - operation: complete
+    messages:
+      - role: user
+        cache_breakpoint: {ttl: short}
+        content:
+          - {type: text, text: "Policy text."}
+          - {type: text, text: "Pricing text.", cache_breakpoint: {ttl: long}}
+      - {role: assistant, content: "Noted."}
+      - role: user
+        cache_breakpoint: {ttl: long}
+        content:
+          - {type: text, text: "Question one."}
+          - {type: text, text: "Question two.", cache_breakpoint: {ttl: short}}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Policy text."}
+            - {type: text, text: "Pricing text.", prompt_cache_breakpoint: {mode: explicit, ttl: "12h"}}
+        - {role: assistant, content: "Noted."}
+        - role: user
+          content:
+            - {type: text, text: "Question one."}
+            - {type: text, text: "Question two.", prompt_cache_breakpoint: {mode: explicit, ttl: "12h"}}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[10]: merged markers on a call with no prompt_cache, so no call ttl.
+  # In the first user message a short marker merges with one that has no ttl
+  # and gives ttl: "30m". In the second, two markers with no ttl give
+  # {mode: explicit} alone.
+  - operation: complete
+    messages:
+      - role: user
+        cache_breakpoint: {}
+        content:
+          - {type: text, text: "Policy text."}
+          - {type: text, text: "Pricing text.", cache_breakpoint: {ttl: short}}
+      - {role: assistant, content: "Noted."}
+      - role: user
+        cache_breakpoint: {}
+        content:
+          - {type: text, text: "Question one."}
+          - {type: text, text: "Question two.", cache_breakpoint: {}}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Policy text."}
+            - {type: text, text: "Pricing text.", prompt_cache_breakpoint: {mode: explicit, ttl: "30m"}}
+        - {role: assistant, content: "Noted."}
+        - role: user
+          content:
+            - {type: text, text: "Question one."}
+            - {type: text, text: "Question two.", prompt_cache_breakpoint: {mode: explicit}}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[11]: five markers on five parts. Every breakpoint is sent, and the
+  # request is not rejected for carrying more than four.
+  - operation: complete
+    messages:
+      - role: user
+        content:
+          - {type: text, text: "Part one.", cache_breakpoint: {}}
+          - {type: text, text: "Part two.", cache_breakpoint: {}}
+          - {type: text, text: "Part three.", cache_breakpoint: {}}
+          - {type: text, text: "Part four.", cache_breakpoint: {}}
+          - {type: text, text: "Part five.", cache_breakpoint: {}}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Part one.", prompt_cache_breakpoint: {mode: explicit}}
+            - {type: text, text: "Part two.", prompt_cache_breakpoint: {mode: explicit}}
+            - {type: text, text: "Part three.", prompt_cache_breakpoint: {mode: explicit}}
+            - {type: text, text: "Part four.", prompt_cache_breakpoint: {mode: explicit}}
+            - {type: text, text: "Part five.", prompt_cache_breakpoint: {mode: explicit}}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[12]: four markers that land nowhere. The tool-call-only assistant
+  # message (content "") and the assistant message holding only a thinking
+  # block and tool calls have no content part to carry a breakpoint. A marker
+  # on a Tool has no OpenAI wire form. The marked signed empty text block is
+  # dropped, so the last assistant message has no breakpoint and keeps its
+  # unmarked form. The request is sent.
+  - operation: complete
+    messages:
+      - {role: user, content: "Weather in Oslo, Bergen and Tromso?"}
+      - role: assistant
+        cache_breakpoint: {}
+        content: ""
+        tool_calls:
+          - {id: call_1, name: get_weather, arguments: {city: Oslo}}
+          - {id: call_2, name: get_weather, arguments: {city: Bergen}}
+      - {role: tool, tool_call_id: call_1, content: "12C, clear."}
+      - {role: tool, tool_call_id: call_2, content: "9C, rain."}
+      - role: assistant
+        cache_breakpoint: {}
+        content:
+          - {type: thinking, text: "One city left.", signature: "sig-a-think"}
+        tool_calls:
+          - {id: call_3, name: get_weather, arguments: {city: Tromso}}
+      - {role: tool, tool_call_id: call_3, content: "2C, snow."}
+      - role: assistant
+        content:
+          - {type: text, text: "", signature: "sig-g-empty", cache_breakpoint: {}}
+          - {type: text, text: "Oslo 12C, Bergen 9C, Tromso 2C."}
+      - {role: user, content: "Thanks."}
+    tools:
+      - name: get_weather
+        description: "Current weather for a city."
+        parameters: {type: object, properties: {city: {type: string}}, required: [city]}
+        cache_breakpoint: {}
+    expected_wire_request_count: 1
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[13]: calls[12] with its four markers removed.
+  - operation: complete
+    messages:
+      - {role: user, content: "Weather in Oslo, Bergen and Tromso?"}
+      - role: assistant
+        content: ""
+        tool_calls:
+          - {id: call_1, name: get_weather, arguments: {city: Oslo}}
+          - {id: call_2, name: get_weather, arguments: {city: Bergen}}
+      - {role: tool, tool_call_id: call_1, content: "12C, clear."}
+      - {role: tool, tool_call_id: call_2, content: "9C, rain."}
+      - role: assistant
+        content:
+          - {type: thinking, text: "One city left.", signature: "sig-a-think"}
+        tool_calls:
+          - {id: call_3, name: get_weather, arguments: {city: Tromso}}
+      - {role: tool, tool_call_id: call_3, content: "2C, snow."}
+      - role: assistant
+        content:
+          - {type: text, text: "", signature: "sig-g-empty"}
+          - {type: text, text: "Oslo 12C, Bergen 9C, Tromso 2C."}
+      - {role: user, content: "Thanks."}
+    tools:
+      - name: get_weather
+        description: "Current weather for a city."
+        parameters: {type: object, properties: {city: {type: string}}, required: [city]}
+    expected_wire_request_count: 1
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[14]: merged markers on a call with prompt_cache: {ttl: long}. The
+  # message's marker has no ttl of its own, so its class is the call's, long;
+  # its last block's marker is short. The one breakpoint carries "12h".
+  - operation: complete
+    messages:
+      - role: user
+        cache_breakpoint: {}
+        content:
+          - {type: text, text: "Policy text."}
+          - {type: text, text: "Pricing text.", cache_breakpoint: {ttl: short}}
+    config:
+      prompt_cache: {ttl: long}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Policy text."}
+            - {type: text, text: "Pricing text.", prompt_cache_breakpoint: {mode: explicit, ttl: "12h"}}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+  # calls[15]: the call's only marker sits on a Tool and its ttl is "medium".
+  # The marker is malformed, so the call raises provider_invalid_request and
+  # sends nothing, though a marker on a Tool sends nothing on this mapping.
+  - operation: complete
+    messages:
+      - {role: user, content: "Weather in Oslo?"}
+    tools:
+      - name: get_weather
+        description: "Current weather for a city."
+        parameters: {type: object, properties: {city: {type: string}}, required: [city]}
+        cache_breakpoint: {ttl: medium}
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request
+
+# The request with the four markers that land nowhere and the same request
+# without them are byte-identical.
+expected_wire_bytes_identical:
+  calls: [12, 13]

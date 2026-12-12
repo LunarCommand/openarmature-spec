@@ -20,8 +20,8 @@ distinct from fixture 041's absent case (provider did not report cache statistic
 - The §6 `Response.usage.cached_tokens` is `0` (the provider's response carried
   `prompt_tokens_details.cached_tokens: 0`).
 - The LLM provider span emits `openarmature.llm.cache_read.input_tokens = 0`.
-- The LLM provider span does NOT emit `openarmature.llm.cache_creation.input_tokens` (OpenAI
-  leaves the cache-creation field absent per §8.1.2).
+- The LLM provider span does NOT emit `openarmature.llm.cache_creation.input_tokens` (the mock
+  reports no `cache_write_tokens`, so the cache-creation field is absent).
 
 **What fails:**
 

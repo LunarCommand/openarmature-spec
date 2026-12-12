@@ -7,7 +7,7 @@ Verifies llm-provider §6 clause (b) on §8.4 Cohere, where the declared
 **Spec sections exercised:**
 
 - **llm-provider §6** — *Managed-field collision*, clause (b): a wire field a mapping produces as the
-  realization of a declared field is managed **only while the declared field is set**.
+  realization of a declared field is managed **only while the mapping produces it**.
 - **retrieval-provider §8.4** — its managed-key enumeration, corrected by proposal 0122 from two keys to
   three.
 - **retrieval-provider §10** — the inheritance of §6 and the realization list, now marked illustrative with

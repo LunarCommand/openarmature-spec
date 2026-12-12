@@ -2,8 +2,8 @@
 # response carries usage.prompt_tokens_details.cached_tokens = 42; the
 # LLM provider span MUST emit
 # openarmature.llm.cache_read.input_tokens = 42 and MUST NOT emit
-# openarmature.llm.cache_creation.input_tokens (OpenAI-compatible
-# providers leave the §6 cache_creation_tokens field absent per §8.1.2).
+# openarmature.llm.cache_creation.input_tokens (the mock reports no
+# cache_write_tokens, so the §6 cache_creation_tokens field is absent).
 
 cases:
   - name: llm_cache_read_attribute_present
@@ -14,8 +14,8 @@ cases:
       usage.prompt_tokens_details.cached_tokens; per §5.5.3.1 the
       OTel observer projects that to
       openarmature.llm.cache_read.input_tokens on the LLM provider
-      span. The cache_creation counterpart is absent (OpenAI-compatible
-      providers do not source it).
+      span. The cache_creation counterpart is absent (the mock reports no
+      cache_write_tokens).
     state:
       fields:
         answer:
@@ -58,4 +58,4 @@ cases:
             - "openarmature.llm.cache_creation.input_tokens"
       invariants:
         cache_read_attribute_equals_usage_field: true
-        cache_creation_attribute_absent_for_openai_compatible: true
+        cache_creation_attribute_absent_without_write_count: true

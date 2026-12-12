@@ -20,7 +20,9 @@
 #       * `disable_llm_spans: bool` (default false)
 #       * `disable_provider_payload: bool` (default true)
 #     * `mock_llm` — canned responses for an OpenAI-compatible mock
-#       provider (per llm-provider §8 wire format).
+#       provider (per llm-provider §8 wire format), or, in its mapping form
+#       with `mapping: anthropic`, for an Anthropic one (conformance-adapter
+#       §5.5).
 #   - Capability, gated with `requires_capability` (conformance-adapter
 #     §5.17):
 #     * `langfuse_token_budget_warning_level`: on a token-budget exceedance
