@@ -64,20 +64,21 @@ The paragraph quoted above, the last of the flag's 0118 paragraphs, is replaced:
 > **Exception text on the OTel provider spans.** On the OTel observer, the flag also gates the exception text
 > on a failed provider span: `exception.message` and `exception.stacktrace` on the exception event (§4.2) of
 > an LLM, embedding, rerank or tool span, including each attempt's span under call-level retry. When `true`,
-> the event carries `exception.type` and neither of the other two. When `false`, both emit, subject to
-> §5.5.5's cap. The stack trace is gated with the message because a rendered stack trace commonly repeats the
-> message, and can print a chained cause's message too. `exception.type` is a classification, like
-> `error_type`, and is not gated.
+> the event carries `exception.type` and neither of the other two. When `false`, the event carries them as
+> §4.2 states, the message as a MUST and the stack trace as a SHOULD, both subject to §5.5.5's cap. The stack
+> trace is gated with the message because a rendered stack trace commonly repeats the message, and can print a
+> chained cause's message too. `exception.type` is a classification, like `error_type`, and is not gated.
 >
 > The flag does not reach the exception event on any span other than those four. A graph-mechanism span, such
 > as a node, subgraph or invocation span, records the application's own exception under §4.2.
 >
-> So under the default posture (`true`), neither backend receives a failed provider call's exception text.
-> Langfuse carries the error type and category, and the OTel provider span carries the exception type and,
-> where the span has one, the category. The message stays on the typed failure event, whose `error_message`
-> graph-engine §6 makes always present. A caller who wants the message, or a provider failure's stack trace,
-> in a backend sets the flag to `false` on that backend's observer. A failure that propagates out of its node
-> also reaches the node span's exception record (§6), which this flag does not govern.
+> So under the default posture (`true`), neither backend receives a failed provider call's exception text
+> when its node catches the failure. Langfuse carries the error type and category, and the OTel provider span
+> carries the exception type and, where the span has one, the category. The message stays on the typed
+> failure event, whose `error_message` graph-engine §6 makes always present. A caller who wants the message,
+> or a provider failure's stack trace, in a backend sets the flag to `false` on that backend's observer. A
+> failure that propagates out of its node also reaches the node span's exception record (§6), which this flag
+> does not govern.
 
 The default stays `true`. One flag then means the same thing on both backends, and the two observers'
 defaults agree, since Langfuse already withholds the message by default.
@@ -155,8 +156,9 @@ implementation-defined." It gains:
 > location and constraint identify it, and `output_content` carries the content for a reader that needs the
 > value, such as a `reask` builder.
 
-This keeps model text out of `error_message` on every surface, including a backend where the caller has
-turned the flag off to see failures. It doesn't replace the gate: a provider error that quotes the request,
+Where an implementation follows it, its `structured_output_invalid` descriptions carry no values from the
+model's output on any surface, including a backend where the caller has turned the flag off to see failures.
+It doesn't replace the gate: a provider error that quotes the request,
 or a tool's own exception text, is outside it. It is a SHOULD because content that isn't well-formed JSON is
 described by what made it malformed, and a description of that can name the offending token.
 
@@ -170,7 +172,7 @@ ungated one. A span entry gains one sub-key:
 
 | Sub-key | Asserts |
 |---|---|
-| `exception_event` | The span carries exactly one OTel exception event. The nested keys `attributes`, `attributes_absent`, `attributes_present` and `attribute_truncation` assert on that event's attributes, each with the meaning it has on a span entry. |
+| `exception_event` | The span carries at least one OTel exception event, and the nested keys `attributes`, `attributes_absent`, `attributes_present` and `attribute_truncation` hold for every one of them, each with the meaning it has on a span entry. |
 
 ### Documentation
 
