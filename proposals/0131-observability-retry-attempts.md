@@ -1,0 +1,268 @@
+# 0131: A Retried Call's Attempts on the Record
+
+- **Status:** Draft
+- **Author:** Chris Colinsky
+- **Created:** 2026-12-13
+- **Accepted:** YYYY-MM-DD (filled in on acceptance)
+- **Targets:**
+  - spec/graph-engine/spec.md: modifies §6 (`LlmCompletionEvent` and `LlmFailedEvent` gain `attempts`, one
+    record per attempt whose request was dispatched, each with its `attempt_index`, `retry_reason`,
+    `finish_reason`, `error_category` and `usage`; a request counts as sent once it is dispatched to the
+    transport, in `structured_output_path`'s null rule and the rule for a call rejected before sending).
+  - spec/observability/spec.md: modifies §3.4 (reserves `call_attempts`); modifies §5.5 (defines
+    `openarmature.llm.retry_reason`, with llm-provider §7.1's values; "a request was sent" means dispatched,
+    in `openarmature.llm.structured_output.path`); modifies §5.5.15 (each attempt's span carries its own
+    attempt's budget evaluation, while the WARNING record, the Langfuse WARNING level and
+    `token_budget_exceeded` flag, and the §11.2 budget instruments come once per call from the terminal
+    event); modifies §7 (the token-budget WARNING record carries the evaluated attempt's index and retry
+    reason); modifies §8.4.3 (a Generation's `usageDetails` counts every attempt of the call;
+    `metadata.call_attempts` carries the attempt summary, ungated, when the call made more than one attempt).
+- **Related:** 0050, 0082, 0083, 0095, 0109, 0126, 0130
+
+## Summary
+
+A call that retries at call level reaches Langfuse as one Generation that describes only its last attempt.
+The earlier attempts' usage is missing from its cost, and nothing on it says the call retried. This proposal
+adds an attempt summary to the call's terminal event, renders it on the Generation, and counts every attempt's
+usage in the Generation's `usageDetails`. It also writes down how the token-budget signal behaves under retry,
+names the attempt on a budget WARNING record, and defines `openarmature.llm.retry_reason` in observability.
+
+## Motivation
+
+Observability §8.4.3 renders a retried call as exactly one Generation per `complete()` call, mapped from the
+call's terminal event. That event describes the last attempt (0126). An attempt the retry loop catches has no
+event of its own, so the Langfuse observer never sees it. A downstream consumer that reads its model's failures
+and its cost per prompt in Langfuse lost both when it moved onto call-level retry:
+
+- **Cost.** A reply cut off at `max_tokens` and then retried cost a full `max_tokens` of output, and the
+  Generation's usage leaves it out.
+- **The retry itself.** Nothing on the Generation says the call took more than one attempt, or why. To find
+  retried calls, the consumer reads each Generation's input for re-ask turns.
+
+The OTel side has the per-attempt detail, one span per attempt (§5.5), but the Generation is where the consumer
+keeps prompts, completions and cost.
+
+Three smaller gaps sit beside it:
+
+- **The token-budget signal under retry is not written down.** §5.5.15 evaluates the budget "from the actual
+  usage on the terminal typed event", and says nothing about the per-attempt spans. An implementation that
+  evaluated every attempt logged a WARNING for a re-ask whose echoed turns crossed the input bound, on a call
+  that recovered. The once-per-call reading and the per-attempt span reading were settled with that
+  implementation, and the text should say both.
+- **A budget WARNING doesn't name the attempt.** A breach on a retried call reads as "an input larger than
+  the pipeline is built for", when the cause was the re-ask transcript.
+- **`openarmature.llm.retry_reason` has no definition in observability.** llm-provider §7.1 introduces it and
+  calls its observability rendering a follow-on.
+
+## Detailed design
+
+### graph-engine §6: the attempt summary
+
+`LlmCompletionEvent` gains one row, and `LlmFailedEvent` gains the same row. The new field is **`attempts`**, a
+list of attempt records: one per attempt of this call whose request was dispatched, in attempt order. Each record
+carries:
+
+- `attempt_index` (int): the attempt's index, the value on its span's `openarmature.llm.attempt_index`;
+- `retry_reason` (string or null): why the attempt was scheduled, per llm-provider §7.1, and null on attempt 0;
+- `finish_reason` (string or null): the attempt's normalized finish reason (llm-provider §6), and null when the
+  attempt produced no response;
+- `error_category` (string or null): the llm-provider §7 category the attempt failed with, and null when it
+  succeeded;
+- `usage` (record or null): the attempt's usage record, in the shape of the event's `usage`, and null when the
+  attempt produced no response.
+
+A call made without call-level retry has one record. A call rejected before any request was dispatched has none.
+When the call's outcome is an attempt's own, as for a success or a failure the provider or the response caused,
+the last record describes that attempt and its fields agree with the event's own. A call can also fail after its
+last dispatched attempt, before the next request goes out. A re-ask pair with empty `assistant` content (0130)
+fails with `provider_invalid_request` that way. No record then describes the failure, and the event's
+`error_category` differs from the last record's. The field is not payload, so `disable_provider_payload` never
+gates it.
+
+An attempt that "produced no response" is one that failed before a §6 response existed: a transport failure, a
+provider error status, or a malformed body. A `structured_output_invalid` attempt produced a response, so its
+record carries that response's `finish_reason` and `usage`.
+
+The *Under call-level retry* paragraph gains one sentence: `attempts` lists every attempt the call dispatched,
+while the event's response-side fields report the call's outcome. That is the last dispatched attempt's, except
+for a failure raised before the next request went out.
+
+### graph-engine §6 and observability §5.5: dispatched is sent
+
+A request counts as sent once the implementation dispatches it to the transport, whatever the transport then
+delivers. A connection that fails before any byte is written is a sent request. Only a call that the
+implementation's own pre-send validation rejects has no request sent. The text says "dispatched" outright in
+three places:
+
+- `structured_output_path`'s null rule on both events: "null when no request was dispatched".
+- The rule for a call rejected before sending: "For a call rejected before any request was dispatched, it is
+  the caller's message list".
+- observability §5.5's `openarmature.llm.structured_output.path`: set "when a `response_schema` was supplied and
+  a request was dispatched".
+
+The same rule decides which attempts appear in `attempts`.
+
+### observability §5.5: `openarmature.llm.retry_reason`
+
+A new baseline attribute, after `openarmature.llm.attempt_index`:
+
+> - `openarmature.llm.retry_reason`: string. Why this attempt was scheduled, from the failure of the attempt
+>   before it (llm-provider §7.1): `transient`, `reask` or `structured_output_invalid`. Set on every LLM provider
+>   span whose `openarmature.llm.attempt_index` is 1 or more, and never on attempt 0. Not gated by
+>   `disable_provider_payload`.
+
+llm-provider §7.1's sentence calling the observability rendering a follow-on is removed, and §7.1 points here.
+The value set is 0130's. If this proposal is accepted first, the attribute is defined with today's two values,
+`transient` and `reask`, and 0130 adds the third.
+
+### observability §5.5.15: where the budget signal is evaluated under retry
+
+The paragraph that says the signal is evaluated "from the actual usage on the terminal typed event" gains a
+statement for call-level retry:
+
+> **Under call-level retry,** the span attribute is evaluated per attempt and the other surfaces once per call.
+>
+> - **Each attempt's span** carries `openarmature.llm.token_budget.exceeded` evaluated from that attempt's own
+>   usage, as it carries that attempt's request and usage (§5.5.2). The last attempt's span evaluates from the
+>   terminal typed event. A caught attempt's span evaluates from the implementation's record of that attempt,
+>   the record §11 samples a caught attempt's token usage from (0126). An attempt with no usage, such as one
+>   that failed transiently, is not evaluated. The declared-budget attributes
+>   (`openarmature.prompt.token_budget.*`) go on every attempt's span, since the budget belongs to the call.
+> - **The WARNING record (§7), the Langfuse WARNING level and `token_budget_exceeded` flag (§8.4.3), and the
+>   §11.2 token-budget instruments** come once per call, from the terminal typed event's usage. When that event
+>   carries no usage, as for a failure raised before the next request went out, nothing is evaluated once per
+>   call, and only the attempt spans carry an evaluation. A call whose last attempt is within budget emits no
+>   WARNING record and increments no counter, even when an earlier attempt went over. The utilization histogram
+>   records one observation per declared bound, from the last attempt.
+
+So the spans say which attempt went over, and the log record and the metrics count calls. For a call whose
+attempt 0 crosses the input bound and whose attempt 1 comes back within it:
+
+- attempt 0's span: `openarmature.llm.token_budget.exceeded = true`;
+- attempt 1's span: `openarmature.llm.token_budget.exceeded = false`;
+- no WARNING record, and no Langfuse WARNING level; `generation.metadata.token_budget_exceeded` is `false`;
+- the exceeded counter is not incremented, and the utilization histogram records attempt 1's ratio once.
+
+### observability §7: the WARNING record names the attempt
+
+The *Token-budget WARNING* paragraph gains: when emitted, the record also carries `openarmature.llm.attempt_index`
+and, when that index is 1 or more, `openarmature.llm.retry_reason`, taken from the last record of the terminal
+event's `attempts`. A breach on a re-ask then reads as a breach on a re-ask.
+
+### observability §8.4.3: the Generation counts every attempt
+
+**`usageDetails`.** Under call-level retry, the Generation's `usageDetails` counts every attempt the call
+dispatched:
+
+> Each `usageDetails` key is the sum, over the records of the terminal event's `attempts`, of the value the rows
+> above give for that record's `usage`, so the omission and subtraction rules apply to each attempt on its own.
+> A key that no attempt yields is omitted. `total` is the sum of the attempts' reported `total_tokens`. An
+> attempt with a null `usage` contributes nothing. A call with one attempt sends exactly what it sends today.
+>
+> The sum applies to a failed Generation too. A failed Generation whose own category carries no response still
+> carries the usage of earlier attempts that had one.
+
+§8.4.3's statement that such a Generation has `usageDetails` absent narrows to a call none of whose attempts
+reported usage.
+
+Langfuse prices each usage bucket, so the Generation's cost becomes the cost of every request the call made.
+The event's own `usage` keeps meaning the last attempt's, for every other reader.
+
+The token budget is evaluated on the last attempt (§5.5.15), so on a retried call the `statusMessage`'s actual
+count can be smaller than `usageDetails.input`. The text says so, so a reader doesn't take the two for a
+contradiction.
+
+**`metadata.call_attempts`.** A new row maps the terminal event's `attempts`, when it holds more than one record,
+to `generation.metadata.call_attempts`: the list of attempt records, each with `attempt_index`, `retry_reason`,
+`finish_reason`, `error_category` and `usage`. It is not gated by `disable_provider_payload`, since none of its
+fields is model text. A single-attempt call omits it, because its Generation already carries the same facts.
+
+**The call-level retry paragraph.** *Call-level retry: one terminal Generation per call* keeps one Generation
+per call. It now says the Generation's `output` and `metadata.finish_reason` come from the last attempt, its
+`usageDetails` from every attempt, and its `metadata.call_attempts` from the attempt summary.
+
+### observability §3.4: a reserved key
+
+`call_attempts` joins the reserved Langfuse metadata keys, so a caller key of that name is rejected at
+`invoke()`.
+
+## Conformance test impact
+
+Fixtures are written at acceptance. Numbers are assigned then. The existing directives cover every assertion
+below (`contains_event`, `log_records`, `log_records_absent`, `metrics`, the per-attempt span entries and the
+Langfuse Generation assertions), so the harness needs no new directive.
+
+**New, graph-engine §6:**
+
+- a re-asked call that succeeds on attempt 1: `LlmCompletionEvent.attempts` holds two records, attempt 0 with
+  `error_category: structured_output_invalid`, its `finish_reason` and usage, and attempt 1 with
+  `retry_reason: reask` and a null `error_category`;
+- an exhausted call: `LlmFailedEvent.attempts` holds one record per attempt, and the last record agrees with the
+  event's own fields;
+- a transient failure followed by a success: the first record has null `finish_reason` and `usage`;
+- a call without call-level retry: one record, with a null `retry_reason`;
+- a call rejected before sending: `attempts` is empty.
+
+**New, observability:**
+
+- §5.5.15: attempt 0 over the input bound, attempt 1 within it, with the assertions in the example above;
+- §7: a retried call whose last attempt goes over: the WARNING record carries `openarmature.llm.attempt_index: 1`
+  and `openarmature.llm.retry_reason: reask`;
+- §8.4.3: a re-asked call's Generation sums both attempts' usage in `usageDetails`, including a cache bucket
+  that only one attempt reports, and carries `metadata.call_attempts` with two records;
+- §8.4.3: a call with a transient attempt; the transient attempt adds nothing to `usageDetails`;
+- §8.4.3: a single-attempt call carries no `metadata.call_attempts`;
+- §5.5: `openarmature.llm.retry_reason` on attempt spans, absent on attempt 0, present with the payload flag
+  on and off.
+
+**Changed:** observability 028's reserved-key case gains `call_attempts`. The Langfuse fixtures with call-level
+retry, if any assert `usageDetails` on a retried call, take the summed values.
+
+## Versioning
+
+MINOR. The event field, the span attribute's definition, the Langfuse metadata key and the WARNING record's
+attributes are additive. Two changes are visible:
+
+- **A retried call's Langfuse cost grows.** Its `usageDetails` now counts every attempt, so a Generation that
+  recovered from a cut-off reports the cut-off's tokens too. A failed Generation whose category carries no
+  response, such as `provider_unavailable` after an earlier attempt returned content, now carries
+  `usageDetails` where it had none.
+- **A caller metadata key named `call_attempts` is now rejected** at `invoke()`, as §3.4 rejects every reserved
+  key.
+
+The §5.5.15 text writes down the reading already settled with the implementation that raised it. An
+implementation that logged a WARNING or counted a breach for each attempt is out of line with today's
+"terminal typed event" wording as well.
+
+## Alternatives considered
+
+- **One Generation per attempt.** It would show each attempt with its own output and cost. §8.4.3 renders one
+  Generation per call, so a Langfuse reader sees logical calls, and leaves the per-attempt detail to the OTel
+  spans. This proposal keeps that and puts the summary on the one Generation.
+- **Leave `usageDetails` as the last attempt's, and put the sum in metadata.** The Generation's usage would
+  still match its output. But Langfuse computes cost from `usageDetails`, so every failed attempt would stay out
+  of the cost a consumer reads per prompt, which is the problem being fixed.
+- **A summed usage field on the event.** It is derivable from `attempts`, and a second source for the same
+  number can drift from the first.
+- **`attempts` only when call-level retry is configured.** The field's presence would then depend on
+  configuration. One record for a plain call is cheap, and every reader handles one shape.
+- **`call_attempts` on every Generation.** For the common single-attempt call it repeats what the Generation
+  already says.
+- **The metadata key `attempts`.** It is a likely caller key, and reserving it would reject more callers.
+  `call_attempts` also says it is call-level, which the node-level `attempt_index` key is not.
+- **Do nothing.** The cost of failed attempts stays out of Langfuse, and a retried call stays invisible there.
+
+## Open questions
+
+1. Should an attempt record also carry the attempt's request settings, such as its temperature? The spans
+   already carry them (0126), and the consumer's ask did not include them. They can be added later without
+   breaking anything.
+2. Should an attempt record carry its latency? The event's `latency_ms` covers the whole call, backoff waits
+   included, and the spans carry each attempt's duration.
+
+## Out of scope
+
+- The retry behavior itself: what a retry changes, the `accept` hook and the re-ask results. Proposal 0130
+  covers them.
+- Measuring a re-ask's input without its echoed turns. A provider reports one `prompt_tokens` per request, so
+  nothing can separate them.
