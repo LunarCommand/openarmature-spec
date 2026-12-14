@@ -72,15 +72,20 @@ carries:
   attempt produced no response.
 
 A call made without call-level retry has one record. A call rejected before any request was dispatched has none.
-The last record describes the attempt whose outcome the event reports, so its fields agree with the event's own.
-The field is not payload, so `disable_provider_payload` never gates it.
+When the call's outcome is an attempt's own, as for a success or a failure the provider or the response caused,
+the last record describes that attempt and its fields agree with the event's own. A call can also fail after its
+last dispatched attempt, before the next request goes out. A re-ask pair with empty `assistant` content (0130)
+fails with `provider_invalid_request` that way. No record then describes the failure, and the event's
+`error_category` differs from the last record's. The field is not payload, so `disable_provider_payload` never
+gates it.
 
 An attempt that "produced no response" is one that failed before a §6 response existed: a transport failure, a
 provider error status, or a malformed body. A `structured_output_invalid` attempt produced a response, so its
 record carries that response's `finish_reason` and `usage`.
 
 The *Under call-level retry* paragraph gains one sentence: `attempts` lists every attempt the call dispatched,
-while the event's response-side fields report the last one.
+while the event's response-side fields report the call's outcome. That is the last dispatched attempt's, except
+for a failure raised before the next request went out.
 
 ### graph-engine §6 and observability §5.5: dispatched is sent
 
@@ -124,10 +129,11 @@ statement for call-level retry:
 >   that failed transiently, is not evaluated. The declared-budget attributes
 >   (`openarmature.prompt.token_budget.*`) go on every attempt's span, since the budget belongs to the call.
 > - **The WARNING record (§7), the Langfuse WARNING level and `token_budget_exceeded` flag (§8.4.3), and the
->   §11.2 token-budget instruments** come once per call, from the terminal typed event, which carries the last
->   attempt's usage. A call whose last attempt is within budget emits no WARNING record and increments no
->   counter, even when an earlier attempt went over. The utilization histogram records one observation per
->   declared bound, from the last attempt.
+>   §11.2 token-budget instruments** come once per call, from the terminal typed event's usage. When that event
+>   carries no usage, as for a failure raised before the next request went out, nothing is evaluated once per
+>   call, and only the attempt spans carry an evaluation. A call whose last attempt is within budget emits no
+>   WARNING record and increments no counter, even when an earlier attempt went over. The utilization histogram
+>   records one observation per declared bound, from the last attempt.
 
 So the spans say which attempt went over, and the log record and the metrics count calls. For a call whose
 attempt 0 crosses the input bound and whose attempt 1 comes back within it:
@@ -152,6 +158,12 @@ dispatched:
 > above give for that record's `usage`, so the omission and subtraction rules apply to each attempt on its own.
 > A key that no attempt yields is omitted. `total` is the sum of the attempts' reported `total_tokens`. An
 > attempt with a null `usage` contributes nothing. A call with one attempt sends exactly what it sends today.
+>
+> The sum applies to a failed Generation too. A failed Generation whose own category carries no response still
+> carries the usage of earlier attempts that had one.
+
+§8.4.3's statement that such a Generation has `usageDetails` absent narrows to a call none of whose attempts
+reported usage.
 
 Langfuse prices each usage bucket, so the Generation's cost becomes the cost of every request the call made.
 The event's own `usage` keeps meaning the last attempt's, for every other reader.
@@ -162,8 +174,8 @@ contradiction.
 
 **`metadata.call_attempts`.** A new row maps the terminal event's `attempts`, when it holds more than one record,
 to `generation.metadata.call_attempts`: the list of attempt records, each with `attempt_index`, `retry_reason`,
-`finish_reason`, `error_category` and `usage`. It is not gated by `disable_provider_payload`, since none of its fields is model text. A single-attempt call
-omits it, because its Generation already carries the same facts.
+`finish_reason`, `error_category` and `usage`. It is not gated by `disable_provider_payload`, since none of its
+fields is model text. A single-attempt call omits it, because its Generation already carries the same facts.
 
 **The call-level retry paragraph.** *Call-level retry: one terminal Generation per call* keeps one Generation
 per call. It now says the Generation's `output` and `metadata.finish_reason` come from the last attempt, its
@@ -212,7 +224,9 @@ MINOR. The event field, the span attribute's definition, the Langfuse metadata k
 attributes are additive. Two changes are visible:
 
 - **A retried call's Langfuse cost grows.** Its `usageDetails` now counts every attempt, so a Generation that
-  recovered from a cut-off reports the cut-off's tokens too.
+  recovered from a cut-off reports the cut-off's tokens too. A failed Generation whose category carries no
+  response, such as `provider_unavailable` after an earlier attempt returned content, now carries
+  `usageDetails` where it had none.
 - **A caller metadata key named `call_attempts` is now rejected** at `invoke()`, as §3.4 rejects every reserved
   key.
 

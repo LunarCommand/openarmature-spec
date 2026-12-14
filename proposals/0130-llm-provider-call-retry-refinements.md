@@ -14,7 +14,8 @@
     consults `backoff`; `on_retry` fires before every retry; `retry_reason` comes from the prior attempt's
     failure and gains the value `structured_output_invalid`; the stated reason for appending the failed
     output as an `assistant` turn).
-  - spec/conformance-adapter/spec.md: modifies §5.11 (the `reask` stand-in gains `assistant` and
+  - spec/conformance-adapter/spec.md: modifies §5.11 (the `per_attempt_override` directive's indexing follows
+    §7.1: entry *j* applies to the *j*-th output retry; the `reask` stand-in gains `assistant` and
     `no_reask_when`; a new `accept` stand-in; a new `expected.backoff_calls` assertion).
 - **Related:** 0050, 0082, 0095, 0126, 0131
 
@@ -77,13 +78,13 @@ retry-config with none of the three set, behaves as it does today.
 A new bullet under *Adaptive extensions*:
 
 > **`accept`: a caller acceptance check.** An optional function that receives a `Response` (§6) and returns
-> either an acceptance or a description of what failed, as a string. It applies only to a call with a
-> `response_schema`: supplied on a call without one, the call raises `provider_invalid_request` before
-> sending. The loop invokes it on each attempt whose content validated against `response_schema`, with
+> either `null`, accepting the response, or a string describing what failed, rejecting it. It applies only to a
+> call with a `response_schema`: supplied on a call without one, the call raises `provider_invalid_request`
+> before sending. The loop invokes it on each attempt whose content validated against `response_schema`, with
 > `parsed` populated, and on no other attempt. A response that skipped validation, such as one whose
 > `finish_reason` is `"tool_calls"` (§6), is not passed to it.
 >
-> When the hook returns a description, the attempt fails as `structured_output_invalid` (§7), as it would
+> When the hook returns a string, the attempt fails as `structured_output_invalid` (§7), as it would
 > for a schema violation. `output_content`, `finish_reason` and `usage` are the response's, and `error_message`
 > is the hook's description, verbatim. From there the failure is handled like any other
 > `structured_output_invalid`: the `reask` builder, the classifier, the budget, the override schedule and the
@@ -172,8 +173,9 @@ New text after the two adaptive-extension bullets:
 >
 > - **The override schedule applies to output retries.** The *j*-th output retry, counting from 0, uses the base
 >   config with the *j*-th entry of `per_attempt_override` merged on top, by the per-key rule above. When the
->   schedule is shorter than the number of output retries, the last entry carries forward. Attempt 0 uses the
->   base config.
+>   schedule is shorter than the number of output retries, the last entry carries forward. With no
+>   `per_attempt_override`, or an empty one, every output retry uses the base config. Attempt 0 uses the base
+>   config.
 > - **A transient retry resends the previous attempt's request:** the same merged configuration and the same
 >   working transcript. It takes no schedule entry and appends nothing.
 > - **Only a transient retry waits.** Before a transient retry the loop waits `backoff(attempt_index)`, where
@@ -251,6 +253,9 @@ with no schedule, or all re-asks, which keep today's behavior.
 
 **Harness, conformance-adapter §5.11:**
 
+- **`per_attempt_override`.** The directive's description follows §7.1. Entry *j* applies to the *j*-th output
+  retry, and a transient retry resends the previous attempt's request. An absent or empty list applies no
+  override.
 - **`reask: {template, assistant?, no_reask_when?}`.** `assistant` is a template rendered with the same
   placeholders; when present, the stand-in returns a pair whose `assistant` content is its rendering.
   `no_reask_when: {finish_reason: [<reason>, ...]}` makes the stand-in return no re-ask for a failure whose
