@@ -7,6 +7,8 @@ lifecycle and the proposal template.
 
 | #    | Title                                       | Capability          | Status   | Python          | TypeScript |
 |------|---------------------------------------------|---------------------|----------|-----------------|------------|
+| [0131](proposals/0131-observability-retry-attempts.md) | A retried call's attempts on the record | observability | Draft | —               | —          |
+| [0130](proposals/0130-llm-provider-call-retry-refinements.md) | Call-level retry refinements: an accept hook, re-ask results and retry reasons | llm-provider | Draft | —               | —          |
 | [0129](proposals/0129-llm-provider-prompt-caching.md) | Prompt caching across providers | llm-provider | Accepted | Pending         | —          |
 | [0128](proposals/0128-llm-provider-anthropic-gemini-streaming.md) | Streaming wire mappings for Anthropic and Gemini | llm-provider | Accepted | Partial (0.18.0)| —          |
 | [0127](proposals/0127-assertion-matching-rules.md) | Matching rules and definitions for the assertion directives | conformance-adapter | Accepted | Partial (0.18.0)| —          |

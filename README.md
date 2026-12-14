@@ -87,7 +87,10 @@ lives in each capability spec's §1 *Purpose* and in [`CHANGELOG.md`](CHANGELOG.
 
 ### In the pipeline
 
-Nothing open. Every proposal is Accepted.
+| Proposal | Status | Targets | Summary |
+|---|---|---|---|
+| [0130](proposals/0130-llm-provider-call-retry-refinements.md) | Draft | llm-provider §5, §7, §7.1; conformance-adapter §5.11 | Call-level retry refinements. An `accept` hook rejects content that passed the schema, inside the same loop and budget. The `reask` builder can return its own `assistant` content or no re-ask at all. A retry after a failed output takes the next override and doesn't wait, while a transient retry resends the previous request after the backoff. |
+| [0131](proposals/0131-observability-retry-attempts.md) | Draft | graph-engine §6; observability §3.4, §5.5, §5.5.15, §7, §8.4.3 | A retried call's attempts on the record. The terminal LLM event gains an attempt summary, the Langfuse Generation counts every attempt's usage and carries the summary, and a token-budget WARNING names the attempt. Also defines `openarmature.llm.retry_reason` in observability. |
 
 See [`proposals/`](proposals/) for the full history.
 
