@@ -132,7 +132,7 @@ lifecycle and the proposal template.
 | [0009](proposals/0009-pipeline-utilities-per-instance-fan-out-resume.md) | Per-instance fan-out resume                 | pipeline-utilities  | Accepted | Shipped (0.9.0) | —          |
 | [0008](proposals/0008-pipeline-utilities-checkpointing.md) | Checkpointing                               | pipeline-utilities  | Accepted | Shipped (0.5.0) | —          |
 | [0007](proposals/0007-observability-otel-span-mapping.md) | OpenTelemetry span mapping                  | observability       | Accepted | Shipped (0.5.0) | —          |
-| [0006](proposals/0006-llm-provider-core.md) | Core abstraction + OpenAI wire mapping      | llm-provider        | Accepted | Shipped (0.5.0) | —          |
+| [0006](proposals/0006-llm-provider-core.md) | Core abstraction + OpenAI wire mapping      | llm-provider        | Accepted | Partial (0.5.0) | —          |
 | [0005](proposals/0005-pipeline-utilities-parallel-fan-out.md) | Parallel fan-out                            | pipeline-utilities  | Accepted | Shipped (0.5.0) | —          |
 | [0004](proposals/0004-pipeline-utilities-middleware.md) | Middleware                                  | pipeline-utilities  | Accepted | Shipped (0.5.0) | —          |
 | [0003](proposals/0003-node-boundary-observer-hooks.md) | Node-boundary observer hooks                | graph-engine        | Accepted | Shipped (0.5.0) | —          |
