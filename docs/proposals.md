@@ -7,6 +7,7 @@ lifecycle and the proposal template.
 
 | #    | Title                                       | Capability          | Status   | Python          | TypeScript |
 |------|---------------------------------------------|---------------------|----------|-----------------|------------|
+| [0133](proposals/0133-llm-provider-anthropic-gemini-request-mapping.md) | Anthropic and Gemini requests: managed keys, parallel tool calls and tool errors | llm-provider | Draft | —               | —          |
 | [0132](proposals/0132-observability-provider-span-exception-text.md) | Provider-span exception text under the payload flag | observability | Draft | —               | —          |
 | [0131](proposals/0131-observability-retry-attempts.md) | A retried call's attempts on the record | observability | Draft | —               | —          |
 | [0130](proposals/0130-llm-provider-call-retry-refinements.md) | Call-level retry refinements: an accept hook, re-ask results and retry reasons | llm-provider | Draft | —               | —          |
