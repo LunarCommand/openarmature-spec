@@ -84,7 +84,9 @@ The gaps came out of building and reviewing the Anthropic mapping:
   named tool to those shapes and doesn't say such a call can fail.
 - **System messages.** §5 says "The first message MAY be `system`", while §8.2.1 and §8.3.1 join several
   system messages, and implementations accept any number of leading ones. Fixture 003's description says a
-  later system message is invalid, though its case only tests one after a `user` turn.
+  later system message is invalid, though its case only tests one after a `user` turn. That case can't catch
+  an implementation that accepts one: its list ends on the `system` message, so the last-message rule rejects
+  it either way.
 - **Gemini's top-level fields.** §8.3 places every extras key under `generationConfig`. Gemini reads
   `toolConfig`, `safetySettings` and `cachedContent` at the request root, so none of them can be set. §8.3
   says Gemini's `VALIDATED` tool mode is "reachable via the extras-pass-through path (`toolConfig` supplied as
@@ -136,8 +138,8 @@ becomes:
 > first message that is not `system` is `user`.
 
 The rest of the bullet is unchanged. §8.2.1 and §8.3.1 already join several system messages in order, and
-§8.1 sends each as its own message. Fixture 003's description is corrected to match its case, which tests a
-`system` message after a `user` turn.
+§8.1 sends each as its own message. Fixture 003's case gains a closing `user` turn, so the late `system`
+message is its only fault, and its description is corrected to say what it tests.
 
 ### llm-provider §5: an absent `tool_choice`
 
@@ -638,7 +640,8 @@ call carries no `is_error` key (`absent_keys: [is_error]` on that entry).
 
 **Changed:**
 
-- Fixture 003's description and its case line say what the case tests, a `system` message after a `user`
+- Fixture 003's `system_message_in_middle` case becomes `[user, system, user]`, so only the late `system`
+  message can fail it. Its description and its case line say what it tests, a `system` message after a `user`
   turn.
 - Fixture 080's header comment and description say that undeclared extras go under `generationConfig` unless
   they name a top-level field, and that the colliding key matches in snake_case too.
