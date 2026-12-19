@@ -86,10 +86,11 @@ it MUST NOT reject the call. `long` on §8.1 is now such a case, as both classes
 
 ### llm-provider §3: markers on one element
 
-The rule that one breakpoint carries the longest class of its markers is unchanged, and §8.2 sends it. The
-bullet gains a last sentence:
+The rule that one breakpoint carries the longest class of its markers still holds on §8.2, which sends it. The
+bullet gains two last sentences:
 
-> Where a mapping's breakpoints take no lifetime, as on §8.1, the breakpoint goes out without one.
+> This rule holds where the mapping's breakpoints take a lifetime. Where they take none, as on §8.1, the mapping
+> MUST NOT send one, whatever class the markers have.
 
 ### What stays the same
 
@@ -108,6 +109,9 @@ At acceptance, the OpenAI row of `docs/compatibility.md` says §8.1.1 follows th
 No new fixture and no new directive. The changed cases compare the whole request body, so a `ttl` left on a
 breakpoint fails them.
 
+- **112** (`openai-prompt-cache-options`): the description of `automatic_false_ttl_long_sends_mode_only` says
+  "The long class reaches the breakpoints only". It becomes "The long class has no wire form on this mapping".
+  The case's assertions stand.
 - **113** (`openai-cache-breakpoints`): the expected breakpoints in `calls[0]`, `[1]`, `[9]`, `[10]` and `[14]`
   become `{mode: explicit}`. The calls themselves don't change, so each now checks that a class on the marker,
   on the call or on both puts no `ttl` on the wire. `calls[9]`, `[10]` and `[14]` still check that two markers
@@ -119,7 +123,7 @@ breakpoint fails them.
 
 Fixture 109 still covers the choice of the longest class and the call's class as a marker's default, on §8.2
 (`merged_message_short_block_long_gives_1h` through `merged_no_class_and_short_with_call_long_gives_1h`).
-Fixture 112 covers the request-level field, and none of it changes.
+Fixture 112's other cases cover the request-level field and don't change.
 
 ## Versioning
 
