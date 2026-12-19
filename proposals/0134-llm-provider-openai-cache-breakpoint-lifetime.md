@@ -1,9 +1,9 @@
 # 0134: OpenAI Cache Breakpoints Carry No Lifetime
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-12-19
-- **Accepted:** YYYY-MM-DD (filled in on acceptance)
+- **Accepted:** 2026-12-19
 - **Targets:**
   - spec/llm-provider/spec.md: modifies §3 (*Markers on one element*: a mapping whose breakpoints take no
     lifetime sends the breakpoint without one); modifies §6 (*Prompt caching*: the §8.1 row of the lifetime

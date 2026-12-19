@@ -366,7 +366,7 @@ cases:
   - name: openai_long_ttl_request_not_split
     description: |
       A call with prompt_cache {automatic: false, ttl: "long"} and a marked
-      system message, so its breakpoint asks for the long lifetime. The
+      system message, so the caller asks for the long lifetime. The
       OpenAI mock reports prompt_tokens 1000, cache_write_tokens 300 and
       completion_tokens 5, with no lifetime split. usageDetails is
       {input: 700, input_cache_creation: 300, output: 5, total: 1005}, and
