@@ -15,15 +15,16 @@
     `is_error` has no OpenAI field); modifies §8.2.1 (the managed structural keys; `output_config` managed
     member by member on the native path; `parallel_tool_calls` realizes inside `tool_choice`, including the
     table's absent row; a forced tool choice can fail); modifies §8.2.1.1 (a non-empty unsigned thinking
-    block is stripped on send); modifies §8.2.1.2 (`is_error` maps to `tool_result.is_error` both ways; the
-    reason for the collapse); modifies §8.2.2 (an unsigned `thinking` entry maps to an unsigned block; the
-    empty-text rule; `pause_turn`); modifies §8.2.5 (the sentence excluding `output_config` binds what the
-    mapping adds; `additionalProperties: false`; strict tools are not sent); modifies §8.2.5.1 (coercion
-    and a forced tool choice); modifies §8.3.1 (an extras key naming a top-level request field goes to the
-    root, and an extras `generationConfig` is rejected; the managed root keys; `parallel_tool_calls`;
-    `prompt_cache.automatic: false` realizes as `cacheControl`; a snake_case extras key matches its field
-    as the camelCase name does; *Wire-byte stability*); modifies §8.3.1.2 (`is_error` as the `error` key);
-    modifies §8.3.5 (the native path's managed fields).
+    block is stripped on send); modifies §8.2.1.2 (`is_error` maps to `tool_result.is_error` both ways; a
+    received result's content is always a string; the reason for the collapse); modifies §8.2.2 (an unsigned
+    `thinking` entry maps to an unsigned block; the empty-text rule; `pause_turn`); modifies §8.2.5 (the
+    sentence excluding `output_config` binds what the mapping adds; `additionalProperties: false`; strict
+    tools are not sent); modifies §8.2.5.1 (coercion and a forced tool choice); modifies §8.3.1 (an extras
+    key naming a top-level request field goes to the root, and an extras `generationConfig` is rejected; the
+    managed root keys; `parallel_tool_calls`; `prompt_cache.automatic: false` realizes as `cacheControl`; a
+    snake_case extras key matches its field as the camelCase name does; *Wire-byte stability*); modifies
+    §8.3.1.2 (`is_error` as the `error` key; a received response's content is always a string); modifies
+    §8.3.5 (the native path's managed fields).
   - spec/observability/spec.md: modifies §5.5.1 (`openarmature.llm.input.messages` serializes a `tool`
     message's `is_error`).
   - spec/graph-engine/spec.md: modifies §6 (an `input_messages` record carries `is_error`).
@@ -295,6 +296,11 @@ Fixture 086 already rejects the empty unsigned block.
 `is_error` through extras is removed. On receive, a block's `is_error: true` sets the `tool` message's
 `is_error`.
 
+**Received content.** Anthropic's `tool_result.content` is optional and can be a list of blocks, while a
+`tool` message's content is a string (§3). After the sentence that maps each `tool_result` block to a `tool`
+message, the receive rule gains: "Absent `content` gives the empty string, and a list of blocks is serialized
+as JSON."
+
 **The reason for the collapse.** "The collapse is required because Anthropic forbids consecutive messages of
 the same role; the user message carrying the tool results follows the assistant's prior `tool_use` blocks."
 is replaced:
@@ -390,11 +396,14 @@ invalid" becomes "it is reachable by sending `toolConfig` through extras on a ca
 > Wherever this mapping matches an extras key against a Gemini request field, to route it to the root or to
 > apply a managed-field rule, the field's snake_case proto name (`tool_config`, `max_output_tokens`) matches
 > as its camelCase name does. ProtoJSON, the JSON form of the protocol buffers Gemini's API is defined in,
-> requires a parser to accept both. The same holds at every depth of a managed value: the deep-equality
-> comparison (§6) treats a member named in either spelling, such as `function_calling_config` or
-> `allowed_function_names`, as the member of that camelCase name. An extras key that names, in either
-> spelling, a field the mapping is managing follows that field's rule, and the mapping sends the field once,
-> under its camelCase name. Any other extras key goes out as the caller spelled it.
+> requires a parser to accept both. The same holds for Gemini's field names inside a managed value: the
+> deep-equality comparison (§6) treats a member named in either spelling, such as `function_calling_config`
+> or `allowed_function_names`, as the member of that camelCase name. A key that is caller data, not a Gemini
+> field name, is compared as written: a property name in a tool's `parameters`, a key in a function call's
+> `args` or a function response's `response`, and every key inside `responseJsonSchema`. There, `user_name`
+> and `userName` are different keys. An extras key that names, in either spelling, a field the mapping is
+> managing follows that field's rule, and the mapping sends the field once, under its camelCase name. Any
+> other extras key goes out as the caller spelled it.
 
 *Declared-field realizations* says the colliding extras key "is the **camelCase** wire name there". It gains
 "or its snake_case proto name (`max_output_tokens`)". The rule also covers §8.3.5's managed fields and the
@@ -466,9 +475,15 @@ endpoint.
 
 "the mapping always wraps it as `{"result": <content>}`" becomes "the mapping wraps it as `{"result":
 <content>}`, or as `{"error": <content>}` when the message's `is_error` is `true`, the key Gemini documents for
-a function that failed". On receive, a `response` carrying an `error` key maps to a `tool` message with
-`is_error: true`, whose content is the `error` value, as the send rule wrapped it. The round trip stays
-lossless.
+a function that failed".
+
+On receive, "with `tool_call_id` from the part's `id` and content from `response`" becomes "with `tool_call_id`
+from the part's `id`", and the closing "The translation is lossless and bidirectional." is replaced:
+
+> On receive, a `response` whose only key is `result` or `error` gives that key's value as the content, and
+> any other `response` gives the whole object. Content that is not a string is serialized as JSON, since §3
+> requires a string. A `response` with an `error` key that is not `null` sets `is_error: true`. The
+> translation is lossless for the two forms the mapping sends.
 
 ### llm-provider §8.3.5: the native path's managed fields
 
@@ -519,7 +534,8 @@ At acceptance, `docs/compatibility.md` records the vendor facts with their verif
 - **Anthropic:**
   - `disable_parallel_tool_use` sits inside `tool_choice`; with `auto` it allows at most one tool call, and
     with `any` or `tool` exactly one.
-  - `tool_result.is_error` is an optional boolean.
+  - `tool_result.is_error` is an optional boolean. `tool_result.content` is optional, and is a string or a list
+    of content blocks.
   - Text blocks carry no `signature`, and every thinking block carries one. A thinking block in a request
     needs its `signature`, which Anthropic uses to verify the block.
   - A `pause_turn` continues only with the paused response as the last message.
@@ -578,6 +594,9 @@ harness needs no new directive.
     the plain `tool` message;
   - for `false`, each mapping sends the body it sends with no flag;
   - on a `user` message, or with a value that is not a boolean, it is rejected before sending.
+
+  The receive rules of §8.2.1.2 and §8.3.1.2 get no fixture. They read a `user` turn, and a reply is always
+  an `assistant` one (§8.2.2, §8.3.2), so no `complete()` call runs them.
 - Forced tool choices on §8.2: with `tool_choice: "required"` and an extras `thinking: {type: "enabled",
   ...}`, the body goes out as mapped, and a mocked 400 `invalid_request_error` raises
   `provider_invalid_request`. A coerced `response_schema` call under the same extras does the same.
@@ -595,8 +614,9 @@ harness needs no new directive.
   - an extras `contents`, `systemInstruction` or `tools` is rejected;
   - an extras `generationConfig` is rejected, and so is an extras `generation_config`;
   - two leading system messages are joined into `systemInstruction`.
-- §8.3.5: on a native call, an extras `responseMimeType` that differs is rejected; without a `response_schema`
-  it goes out as written.
+- §8.3.5: on a native call, an extras `responseMimeType` that differs is rejected, and so is an extras
+  `responseJsonSchema` that differs from the mapping's only in the spelling of one property name (`user_name`
+  for `userName`); without a `response_schema`, an extras `responseMimeType` goes out as written.
 - §8.3 prompt caching:
   - `prompt_cache: {automatic: false}` sends `cacheControl: {"mode": "OFF"}` at the root;
   - `{automatic: false, ttl: "long"}` sends the same, with nothing for `ttl`;
