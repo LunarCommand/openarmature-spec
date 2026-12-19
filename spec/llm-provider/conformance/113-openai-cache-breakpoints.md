@@ -16,7 +16,9 @@ content form the spec leaves open for an assistant message with tool calls and n
 - llm-provider §3 *Cache breakpoints*: where a message marker lands, markers on one element, a marker that lands
   nowhere, and a malformed marker.
 - llm-provider §3.1.1, §3.1.2 and §4: the marker on a text block, an image block and a `Tool`.
-- llm-provider §6 *Prompt caching*: on this mapping neither lifetime class is sent on a breakpoint.
+- llm-provider §6 *Prompt caching*: on this mapping neither lifetime class is sent on a breakpoint, and the
+  call's `short` is sent on the request.
+- llm-provider §8.1.1 *Prompt caching*: `prompt_cache_options` on a request that also carries breakpoints.
 - llm-provider §8.1.1 *Cache breakpoints*: no `ttl` on a breakpoint, the one-part array for a marked
   string-content message of every role, the last content part after the strip and the drop, tool calls not
   being content parts, the per-block parts of a marked assistant message, and no rejection for more than four
@@ -53,24 +55,29 @@ content form the spec leaves open for an assistant message with tool calls and n
   markers. Both are sent, and their bytes are identical.
 - `calls[14]`: on a call with `prompt_cache: {ttl: long}`, a message marked with no `ttl`, merged with its last
   block's `short` marker, sends one breakpoint with no `ttl`.
-- `calls[15]`: a call whose only marker sits on a `Tool`, with `{ttl: medium}`, raises
+- `calls[15]`: with `prompt_cache: {automatic: false, ttl: short}`, the request carries `prompt_cache_options:
+  {mode: explicit, ttl: "30m"}`. A marker with no `ttl` and a marker `{ttl: long}` each give `{mode: explicit}`.
+- `calls[16]`: a call whose only marker sits on a `Tool`, with `{ttl: medium}`, raises
   `provider_invalid_request`, and no request is sent.
 
 **What passes:**
 
-- `calls[0]` to `calls[11]` and `calls[14]` send the exact bodies shown and return the mock's `Response`.
+- `calls[0]` to `calls[11]`, `calls[14]` and `calls[15]` send the exact bodies shown and return the mock's
+  `Response`.
 - `calls[12]` and `calls[13]` each send one request, and the two requests are byte-identical.
-- `calls[15]` raises before sending.
+- `calls[16]` raises before sending.
 
 **What fails:**
 
 - A marker left off its part, put on another part, or sent as a second breakpoint on a part that already
   carries one.
 - A `ttl` on any breakpoint, whether a vendor value such as `"30m"` or `"12h"` or a class name, and whether it
-  comes from the marker (`calls[0]`, `[9]`, `[10]`) or the call (`calls[1]`, `[14]`).
+  comes from the marker (`calls[0]`, `[9]`, `[10]`, `[15]`) or the call (`calls[1]`, `[14]`, `[15]`).
+- `calls[15]` sent without `prompt_cache_options`, or without its `ttl`, because the request carries
+  breakpoints.
 - A marked string-content message kept as a string, or an unmarked one sent as an array.
 - A marked assistant message sent as one joined part, or the joined string using a separator.
 - A request rejected, or a breakpoint dropped, because it carries more than four breakpoints.
 - `calls[12]` rejected, or differing from `calls[13]` in any byte, such as a `prompt_cache_breakpoint` on a
   part or a tool, or the last assistant message sent as parts.
-- `calls[15]` sending a request, or ignoring the malformed marker because a `Tool` marker sends nothing.
+- `calls[16]` sending a request, or ignoring the malformed marker because a `Tool` marker sends nothing.

@@ -9,6 +9,8 @@
     lifetime sends the breakpoint without one); modifies §6 (*Prompt caching*: the §8.1 row of the lifetime
     class table); modifies §8.1.1 (a `prompt_cache_breakpoint` carries no `ttl`, and the `long` class has no
     wire form on this mapping).
+  - spec/observability/spec.md: modifies §8.4.3 (*Usage keys*: why the short rate is the price of an OpenAI
+    call that asks for the `long` class).
 - **Related:** 0129, 0133
 
 ## Summary
@@ -16,8 +18,9 @@
 On the OpenAI mapping (§8.1), a cache breakpoint marker sends `prompt_cache_breakpoint` with a `ttl` whenever
 the marker or the call gives it a lifetime class. OpenAI's Chat Completions server rejects that `ttl` with a
 400, so every such call fails. This proposal stops sending it. A breakpoint goes out as `{mode: "explicit"}`
-alone. The `short` class loses nothing, since 30 minutes is OpenAI's default. The `long` class has no wire form
-on Chat Completions and sends nothing there.
+alone. A breakpoint of the `short` class gets the same 30 minutes, because that is OpenAI's default today. A
+caller who wants that lifetime pinned sets `prompt_cache: {ttl: "short"}`, which still goes on the request. The
+`long` class has no wire form on Chat Completions and sends nothing there.
 
 ## Motivation
 
@@ -41,10 +44,10 @@ Proposal 0129 followed the reference. The server follows the guide. Requests wen
 
 The Responses API accepted a breakpoint with either `ttl`, on `gpt-5.6-luna`.
 
-Two kinds of call fail as a result: one whose marker has a `ttl` of its own, and one that sets
-`prompt_cache.ttl` and carries any marker. A caller can't see the cause from the spec, which documents both.
-Prompt caching changes what a call costs, never what the model answers (§3), so it shouldn't be what makes the
-call fail. Fixture 113 asserts the rejected form, so a conforming implementation has to send it.
+Two kinds of call fail as a result: one with a breakpoint whose marker has a `ttl` of its own, and one that
+sets `prompt_cache.ttl` and sends any breakpoint. A caller can't see the cause from the spec, which documents
+both. Prompt caching changes what a call costs, never what the model answers (§3), so it shouldn't be what
+makes the call fail. Fixture 113 asserts the rejected form, so a conforming implementation has to send it.
 
 ## Detailed design
 
@@ -75,7 +78,7 @@ The §8.1 row becomes:
 
 | | `short` | `long` |
 |---|---|---|
-| §8.1 OpenAI | `"30m"` on the request; not sent on a breakpoint | (not sent) |
+| §8.1 OpenAI | `"30m"` on the request, for `prompt_cache.ttl`; not sent on a breakpoint | (not sent) |
 
 The sentence before the table ends "and each §8.X mapping sends the vendor value its class maps to:". It
 becomes "and each §8.X mapping sends the vendor value its class maps to, where the vendor's request takes
@@ -89,8 +92,21 @@ it MUST NOT reject the call. `long` on §8.1 is now such a case, as both classes
 The rule that one breakpoint carries the longest class of its markers still holds on §8.2, which sends it. The
 bullet gains two last sentences:
 
-> This rule holds where the mapping's breakpoints take a lifetime. Where they take none, as on §8.1, the mapping
-> MUST NOT send one, whatever class the markers have.
+> The longest-class rule holds where the mapping's breakpoints take a lifetime. Where they take none, as on
+> §8.1, the mapping MUST NOT send a lifetime on the breakpoint, whatever class the markers have.
+
+### observability §8.4.3: the price of an OpenAI `long` call
+
+*Usage keys* says an OpenAI call that writes with the `long` class is priced at the short rate because no key
+the mapping could send would price it right. With no `long` form on the wire, the short rate is the right
+price. The sentences from "An OpenAI call that writes with the `long` class" through the end of the paragraph
+become:
+
+> An OpenAI call that asks for the `long` class writes at OpenAI's 30-minute lifetime (llm-provider §8.1.1), so
+> the short rate is its price. Chat Completions reports its writes without a lifetime split, and the mapping
+> does not infer one from the request: llm-provider §6's usage fields carry what the provider reports.
+
+The keys the Generation sends don't change.
 
 ### What stays the same
 
@@ -113,10 +129,13 @@ breakpoint fails them.
   "The long class reaches the breakpoints only". It becomes "The long class has no wire form on this mapping".
   The case's assertions stand.
 - **113** (`openai-cache-breakpoints`): the expected breakpoints in `calls[0]`, `[1]`, `[9]`, `[10]` and `[14]`
-  become `{mode: explicit}`. The calls themselves don't change, so each now checks that a class on the marker,
-  on the call or on both puts no `ttl` on the wire. `calls[9]`, `[10]` and `[14]` still check that two markers
-  on one part make one breakpoint. The header comment, the call comments and the description are rewritten to
-  match.
+  become `{mode: explicit}`. Those calls themselves don't change, so each now checks that a class on the
+  marker, on the call or on both puts no `ttl` on a breakpoint. `calls[9]`, `[10]` and `[14]` still check that
+  two markers on one part make one breakpoint. A new call sets `prompt_cache: {automatic: false, ttl: "short"}`
+  with a marker that has no `ttl` and a marker `{ttl: long}`. It checks that the request carries
+  `prompt_cache_options: {mode: "explicit", ttl: "30m"}` while both breakpoints are `{mode: explicit}`. It is
+  `calls[15]`, and the malformed-marker call, which has to come last, becomes `calls[16]`. The header comment,
+  the call comments and the description are rewritten to match.
 - **162** (`langfuse-cache-usage-keys`): the description of `openai_long_ttl_request_not_split` says the call's
   "breakpoint asks for the long lifetime". It becomes the caller that asks. The case asserts no request body, so
   its assertions stand.
@@ -139,8 +158,8 @@ Completions, where the spec promised 12 hours and the server never gave it.
 - **Stop sending only `"12h"`.** The server rejects the field itself, so `"30m"` fails the same way.
 - **Reject the `long` class before sending on §8.1.** §6 forbids it. A config shared between providers would
   fail on OpenAI over a setting that only affects cost.
-- **Send `prompt_cache_options.ttl: "30m"` when a marker is `short`.** It would ask for the default OpenAI
-  already applies, and a marker on one block would set a field for the whole request.
+- **Send `prompt_cache_options.ttl: "30m"` when a marker is `short`.** A marker on one block would set a field
+  for the whole request. A caller who wants that has `prompt_cache.ttl`.
 
 ## Open questions
 

@@ -32,7 +32,11 @@
 # calls[14] merges a message marker with no ttl and a short block marker on a
 # call with prompt_cache {ttl: long}. The one breakpoint carries no ttl.
 #
-# calls[15] carries a marker {ttl: medium} on a Tool, its only marker, and is
+# calls[15] sets prompt_cache {automatic: false, ttl: short} on a call with two
+# markers. The lifetime goes on the request, as prompt_cache_options, and on
+# neither breakpoint.
+#
+# calls[16] carries a marker {ttl: medium} on a Tool, its only marker, and is
 # rejected before sending with provider_invalid_request (§4, §3 *A malformed
 # marker*).
 #
@@ -40,8 +44,8 @@
 # fixture 001's header defines `calls:`, the wire assertions and
 # expected_wire_bytes_identical. Each request sent consumes the next entry of
 # the root mock_provider.responses, so the list holds one response for each of
-# calls[0] to calls[14]. A call rejected before sending consumes none.
-# calls[15] comes last, so a request it wrongly sends finds no response left
+# calls[0] to calls[15]. A call rejected before sending consumes none.
+# calls[16] comes last, so a request it wrongly sends finds no response left
 # and fails, as under the pre-send-reject convention.
 
 mock_provider:
@@ -163,6 +167,14 @@ mock_provider:
         id: cc-113-14
         object: chat.completion
         created: 1700000014
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-15
+        object: chat.completion
+        created: 1700000015
         model: test-model
         choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
         usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
@@ -623,7 +635,34 @@ calls:
       response:
         message: {role: assistant, content: "OK.", tool_calls: null}
         finish_reason: stop
-  # calls[15]: the call's only marker sits on a Tool and its ttl is "medium".
+
+  # calls[15]: prompt_cache: {automatic: false, ttl: short} with two markers.
+  # The request carries ttl: "30m" in prompt_cache_options. A marker with no
+  # ttl of its own and a marker {ttl: long} each give {mode: explicit}.
+  - operation: complete
+    messages:
+      - role: user
+        content:
+          - {type: text, text: "Here is the handbook.", cache_breakpoint: {}}
+          - {type: text, text: "Here is the appendix.", cache_breakpoint: {ttl: long}}
+          - {type: text, text: "Which section covers leave?"}
+    config:
+      prompt_cache: {automatic: false, ttl: short}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Here is the handbook.", prompt_cache_breakpoint: {mode: explicit}}
+            - {type: text, text: "Here is the appendix.", prompt_cache_breakpoint: {mode: explicit}}
+            - {type: text, text: "Which section covers leave?"}
+      prompt_cache_options: {mode: explicit, ttl: "30m"}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[16]: the call's only marker sits on a Tool and its ttl is "medium".
   # The marker is malformed, so the call raises provider_invalid_request and
   # sends nothing, though a marker on a Tool sends nothing on this mapping.
   - operation: complete
