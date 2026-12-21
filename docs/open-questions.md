@@ -318,8 +318,14 @@ response-side clause.
   carries the hook's description as `error_message`, and nothing else tells it
   apart from a schema violation. A field naming the rejection's source,
   `schema` or `accept`, would let a `reask` builder branch on it without
-  reading the description's text. Neither the consumer's case nor the
+  reading the description's text. Neither the case behind proposal 0130 nor the
   observability mappings need it so far.
+- **What the failure event carries when the builder or the hook raises.**
+  [still-relevant]: llm-provider §7.1 has an exception from the `reask`
+  builder or the `accept` hook propagate unchanged and end the call.
+  graph-engine §6's typed failure event carries a §7 error category, which
+  such an exception does not have. Whether the event is emitted, and with
+  what category, is unspecified.
 
 ## retrieval-provider
 

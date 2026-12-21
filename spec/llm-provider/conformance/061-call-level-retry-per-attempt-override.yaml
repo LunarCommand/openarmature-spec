@@ -82,6 +82,7 @@ cases:
         - sampling: {temperature: 0.6}
           appended_messages: []
       backoff_calls: []
+      on_retry_calls: [0, 1]
       llm_spans:
         - attempt_index: 0
           attributes:
@@ -153,6 +154,7 @@ cases:
         - sampling: {temperature: 0.0}
           appended_messages: []
       backoff_calls: [0, 1]
+      on_retry_calls: [0, 1]
       llm_spans:
         - attempt_index: 0
           attributes:

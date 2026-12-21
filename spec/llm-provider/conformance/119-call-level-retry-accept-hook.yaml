@@ -83,9 +83,10 @@ cases:
 
   - name: every_attempt_rejected
     description: |
-      The hook rejects both attempts. The call raises structured_output_invalid
-      with the hook's description as error_message, and the last response's
-      output_content, finish_reason and usage.
+      The hook rejects both attempts, with a different description each time.
+      The call raises structured_output_invalid with the last description as
+      error_message, and the last response's output_content, finish_reason and
+      usage.
     call:
       operation: complete
       messages: [{role: user, content: "Generate a person record."}]
@@ -102,7 +103,7 @@ cases:
         reask:
           template: "Problem: {error_message}. Return corrected JSON."
         accept:
-          reject: {0: "age must be under 150", 1: "age must be under 150"}
+          reject: {0: "age must be under 150", 1: "age 180 is still too high"}
     mock_provider:
       responses:
         - status: 200
@@ -131,7 +132,7 @@ cases:
         carries:
           response_schema_present: true
           output_content: '{"name":"Cy","age":180}'
-          error_message: "age must be under 150"
+          error_message: "age 180 is still too high"
           finish_reason: stop
           usage: {prompt_tokens: 34, completion_tokens: 9, total_tokens: 43}
       wire_requests:
@@ -237,3 +238,153 @@ cases:
     expected:
       raises:
         category: provider_invalid_request
+
+  - name: schema_failure_not_passed_to_hook
+    description: |
+      Attempt 0's content lacks the required "age", so it fails validation and
+      is never passed to the hook, though the hook would reject attempt 0.
+      With no reask builder the call raises at once, and error_message
+      reports the schema violation at #/age, not the hook's description.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 2
+        backoff: {type: deterministic, seconds: 0}
+        accept:
+          reject: {0: "age must be under 150"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-119-h
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy"}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+    expected_wire_request_count: 1
+    expected:
+      raises:
+        category: structured_output_invalid
+        carries:
+          output_content: '{"name":"Cy"}'
+          error_message_mentions: "#/age"
+          finish_reason: stop
+
+  - name: tool_call_reply_not_passed_to_hook
+    description: |
+      Attempt 0 returns a tool call with finish_reason tool_calls, so
+      validation is skipped and the hook is not called, though it would reject
+      attempt 0. The call returns the tool call, and one request is sent.
+    call:
+      operation: complete
+      messages: [{role: user, content: "What's the weather in SF?"}]
+      tools:
+        - name: get_weather
+          description: "Get current weather for a city."
+          parameters:
+            type: object
+            properties:
+              city: {type: string}
+            required: [city]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 2
+        backoff: {type: deterministic, seconds: 0}
+        accept:
+          reject: {0: "age must be under 150"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-119-i
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message:
+                  role: assistant
+                  content: null
+                  tool_calls:
+                    - id: call_001
+                      type: function
+                      function: {name: get_weather, arguments: '{"city":"SF"}'}
+                finish_reason: tool_calls
+            usage: {prompt_tokens: 20, completion_tokens: 10, total_tokens: 30}
+    expected_wire_request_count: 1
+    expected:
+      response:
+        message:
+          role: assistant
+          tool_calls:
+            - {id: call_001, name: get_weather, arguments: {city: "SF"}}
+        finish_reason: tool_calls
+        parsed: null
+
+  - name: empty_description_rejects
+    description: |
+      The hook returns the empty string for attempt 0. Any string rejects, so
+      with no reask builder the call raises structured_output_invalid with
+      error_message "", and the second mock response is never consumed.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 2
+        backoff: {type: deterministic, seconds: 0}
+        accept:
+          reject: {0: ""}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-119-j
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy","age":200}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+        # Never consumed: the rejection raises on attempt 0.
+        - status: 200
+          body:
+            id: cc-119-k
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy","age":42}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+    expected_wire_request_count: 1
+    expected:
+      raises:
+        category: structured_output_invalid
+        carries:
+          output_content: '{"name":"Cy","age":200}'
+          error_message: ""
+          finish_reason: stop

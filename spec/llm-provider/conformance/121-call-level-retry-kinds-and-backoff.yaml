@@ -85,6 +85,7 @@ expected:
         - {role: assistant, content: '{"name":"Flo"}'}
         - {role: user, content: 'Fix {"name":"Flo"}'}
   backoff_calls: [0, 2]
+  on_retry_calls: [0, 1, 2]
   llm_spans:
     - attempt_index: 0
       attributes:

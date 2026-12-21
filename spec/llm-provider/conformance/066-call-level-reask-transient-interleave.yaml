@@ -1,9 +1,9 @@
 # §7.1 Call-level retry: a transient failure interleaved inside a
 # reask-enabled loop with an override schedule (proposals 0095 and 0130).
-# complete() is called with a response_schema, a reask builder and a
-# one-entry schedule. Attempt 0 returns schema-invalid JSON (missing required
+# complete() is called with a response_schema, a reask builder and the
+# schedule [0.3, 0.6]. Attempt 0 returns schema-invalid JSON (missing required
 # "age"), which the reask builder makes retryable for this call. Attempt 1,
-# the first output retry, takes the schedule's entry (temperature 0.3) and
+# the first output retry, takes the schedule's first entry (0.3) and
 # carries the corrective pair from attempt 0, but returns HTTP 503. Attempt 2
 # is a transient retry: it resends attempt 1's request, the same temperature
 # and the same accumulated transcript, after the loop calls backoff(1). It
@@ -61,6 +61,7 @@ call:
     max_attempts: 3
     per_attempt_override:
       - {temperature: 0.3}
+      - {temperature: 0.6}
     # The template interpolates {error_message}, so the rendered user message
     # is asserted with content_contains below.
     reask:
@@ -75,7 +76,7 @@ expected:
     finish_reason: stop
     parsed: {name: "Eve", age: 50}
   # Attempt 0 sends the base config and the caller's messages. Attempt 1
-  # takes the schedule's entry and appends attempt 0's pair. Attempt 2
+  # takes the schedule's first entry and appends attempt 0's pair. Attempt 2
   # resends attempt 1's request exactly: the same temperature and the same
   # accumulated transcript, with nothing new appended.
   wire_requests:

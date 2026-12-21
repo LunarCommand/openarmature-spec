@@ -11,8 +11,8 @@ the loop calls `backoff` with the failed attempt's index.
   resending the previous request, and only a transient retry calling `backoff`.
 - llm-provider §7.1 *Backoff behavior*: `attempt_index` is the index of the attempt that failed.
 - llm-provider §7.1 *Per-attempt span emission*: `retry_reason` from the prior attempt's failure.
-- conformance-adapter §5.11: `per_attempt_override`, `reask`, `wire_requests`, `backoff_calls` and
-  `llm_spans`.
+- conformance-adapter §5.11: `per_attempt_override`, `reask`, `wire_requests`, `backoff_calls`,
+  `on_retry_calls` and `llm_spans`.
 
 **Cases:**
 
@@ -21,7 +21,7 @@ One call of four attempts: a 503, content missing `age`, a 503, then success.
 - Attempt 1 resends attempt 0's request: temperature 0.0 and nothing appended.
 - Attempt 2 is output retry 0: temperature 0.3, with attempt 1's output and `'Fix {"name":"Flo"}'` appended.
 - Attempt 3 resends attempt 2's request: temperature 0.3 and the same pair.
-- `backoff` is called with 0 and then 2.
+- `backoff` is called with 0 and then 2, and `on_retry` with 0, 1 and 2.
 - The retries carry `retry_reason` `transient`, `reask` and `transient`.
 
 **What passes:**
@@ -34,4 +34,5 @@ One call of four attempts: a 503, content missing `age`, a 503, then success.
   retry number sends.
 - Attempt 3 at temperature 0.6 or 0.0, or with a second pair appended.
 - `backoff` called before attempt 2, or with indexes other than 0 and 2.
+- `on_retry` skipped before attempt 2, as an implementation that fires it only before a wait does.
 - A `retry_reason` taken from the attempt's own outcome rather than the prior attempt's failure.

@@ -16,13 +16,14 @@ Fixture 101 covers the same rule without a classifier, where the failure raises 
 - llm-provider §7.1 *Per-attempt span emission*: `retry_reason` `structured_output_invalid` when the reply
   had no text and a classifier allowed it.
 - llm-provider §3 *An empty response*.
-- conformance-adapter §5.11: `reask`, `classifier`, `per_attempt_override`, `wire_requests`, `backoff_calls`
-  and `llm_spans`.
+- conformance-adapter §5.11: `reask`, `classifier`, `per_attempt_override`, `wire_requests`, `backoff_calls`,
+  `on_retry_calls` and `llm_spans`.
 
 **Cases:**
 
 One call: attempt 0 returns `""` with `finish_reason` `"length"`, and attempt 1 returns a valid object.
-Attempt 1 sends temperature 0.3 with nothing appended, and `backoff` is never called.
+Attempt 1 sends temperature 0.3 with nothing appended, `backoff` is never called, and `on_retry` is called
+once, with 0.
 
 **What passes:**
 

@@ -64,6 +64,7 @@ expected:
     - sampling: {temperature: 0.3}
       appended_messages: []
   backoff_calls: []
+  on_retry_calls: [0]
   llm_spans:
     - attempt_index: 0
       attributes:

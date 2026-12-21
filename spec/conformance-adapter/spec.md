@@ -441,8 +441,8 @@ These directives appear under `nodes.<node_name>:` and define what the node does
     declared fields plus an optional `extras` mapping, as in `{temperature: 0.7, extras:
     {repetition_penalty: 1.05}}`.
   - **`retry: <retry config>`**: the call-level retry configuration the call passes (llm-provider §7.1),
-    taking the same mapping as §5.11's `call.retry`, including its `per_attempt_override` and `reask`
-    fields.
+    taking the same mapping as §5.11's `call.retry`, including its `per_attempt_override`, `reask`,
+    `accept` and `classifier` entries.
   - **`tools: [<Tool>]`**: the tool list the call passes to `complete()` (llm-provider §4), each entry
     written as its §4 fields.
 
@@ -1416,8 +1416,8 @@ llm-provider mock, each meaning the capability is present when absent:
 llm-provider fixtures 026, 027, 072 and 118 use the first, 040, 041, 050, 051, 085, 101 and 109 the second,
 and 016, 035, 039 and 049 the third.
 
-**Call configuration.** Beyond the pipeline-utilities §6.1 four-field record, the `call.retry`
-mapping accepts the three llm-provider adaptive fields (llm-provider §7.1) and a classifier stand-in:
+**Call configuration.** The `call.retry` mapping takes the pipeline-utilities §6.1 four-field record and
+the three llm-provider adaptive fields (llm-provider §7.1). These entries are defined here:
 
 - **`per_attempt_override: [<RuntimeConfig partial>, ...]`**: the override schedule. Entry *j* applies to
   the *j*-th output retry (llm-provider §7.1 *Two kinds of retry*), and a transient retry resends the
@@ -1437,8 +1437,9 @@ mapping accepts the three llm-provider adaptive fields (llm-provider §7.1) and 
   (llm-provider §7.1). It rejects the response of each listed attempt with that description, verbatim, and
   accepts every other response. An empty `reject` mapping accepts every response.
 - **`classifier: {transient_categories: [<category>, ...]}`**: a stand-in for a caller's classifier. It
-  allows a retry exactly for an error whose llm-provider §7 category is listed. It replaces the default
-  classifier, so a category it does not list is not retried.
+  allows a retry exactly for an error whose llm-provider §7 category is listed, and it replaces the
+  default classifier. A `reask` stand-in still makes `structured_output_invalid` retryable whatever the
+  classifier lists, except for a reply with no text (llm-provider §7.1).
 
 **Per-attempt outbound-request assertion.** Under `expected:`, **`wire_requests: [<entry>, ...]`** is
 an ordered list — one entry per attempt the retry loop issued — asserting that attempt's outbound
@@ -1466,11 +1467,16 @@ This generalizes
 the single-request `expected_wire_request` convention (provider wire-mapping fixtures) to the per-attempt
 retry-loop case.
 
-**Backoff assertion.** Under `expected:`, **`backoff_calls: [<int>, ...]`** lists the `attempt_index`
+**Callback assertions.** Under `expected:`, **`backoff_calls: [<int>, ...]`** lists the `attempt_index`
 values the retry loop passed to `backoff`, in order, one per call (llm-provider §7.1 *Backoff behavior*).
 When a call's `expected` carries it, the adapter supplies the call's `backoff`: one that records each call
 and returns zero seconds, in place of any `backoff` the call's `retry` names. An empty list asserts that
 `backoff` was never called.
+
+Under `expected:`, **`on_retry_calls: [<int>, ...]`** lists the `attempt_index` values the retry loop passed to
+`on_retry`, in order, one per call (llm-provider §7.1 *Two kinds of retry*). When a call's `expected` carries
+it, the adapter supplies the call's `on_retry`: one that records each call, in place of any `on_retry` the
+call's `retry` names. An empty list asserts that `on_retry` was never called.
 
 **Per-attempt span assertion.** Under `expected:`, **`llm_spans: [<span entry>, ...]`** asserts the LLM
 provider spans a call produced. The list is exhaustive and positional: it has exactly one entry per LLM
@@ -1517,8 +1523,8 @@ result as a case that never carried it, which makes the case vacuous rather than
 llm-provider call fixtures assert a raised `structured_output_invalid` error (llm-provider §7, its diagnostics
 surface per 0082) via an `expected.raises` block (§5.8) with `category: structured_output_invalid` and a `carries`
 mapping. The `carries` block asserts the error's exposed fields. The 0016 structured-output fixtures (022 / 023),
-the 0095 reask fixtures (063 / 064), the 0126 fixtures (082 / 083) and the 0130 `accept` fixture (119) use
-them; the other 0095 fixtures are success-path and raise nothing.
+the 0095 reask fixtures (063 / 064), the 0126 fixtures (082 / 083), the 0128 empty-response fixture (101)
+and the 0130 `accept` fixture (119) use them; the other 0095 fixtures are success-path and raise nothing.
 
 **Key naming.** These keys follow the general raised-error `carries` convention (§5.13); this block is the
 llm-provider `structured_output_invalid` **instance** of it. Each key names an llm-provider §7 error field,
@@ -1527,7 +1533,8 @@ with the flavor suffixes (`_present` / `_mentions`) and the mapping-valued subse
 
 - **`response_schema_present: <bool>`** — the error exposes the requested `response_schema` (llm-provider §5 / §7).
 - **`output_content: <str>`** — exact-equality on the error's `output_content` (llm-provider §7): the
-  response's message content as the mapping produced it, which failed to parse or validate.
+  response's message content as the mapping produced it, which failed to parse or validate, or which
+  the caller's `accept` hook rejected.
 - **`error_message: <str>`**: exact equality on the error's `error_message`, for a description whose wording
   the spec fixes, such as a rejection by the caller's `accept` hook (llm-provider §7).
 - **`error_message_present: <bool>`** — the error's `error_message` (llm-provider §7) is present. Used when
@@ -2321,4 +2328,4 @@ rule rather than an independent sanction: both are homes in the recognized vocab
 - §5.1, §5.5, §6.2, §6.5 and §6.8 use language-neutral notation. Python's `None` and `True` become `null` and `true`, and keyword arguments are written `name: value`. No behavior change; spec v0.120.2 (clarification, no proposal)
 - §5.16's `expected_wire_url` compares the path and query under `mapping: gemini`, without the scheme, the host or a `key` query parameter; §5.11's list of fixtures using the mock capability flags adds 085 and 049 by [proposal 0128](../../proposals/0128-llm-provider-anthropic-gemini-streaming.md)
 - §5.1's `calls_llm` defines `tools`, the tool list the call passes, written as llm-provider §4 fields. §5.5's `mock_llm` mapping form takes `mapping: openai | anthropic`, so an observability fixture can drive the Anthropic wire, and an event's `prompt_cache` is an exact position. §5.11's list of fixtures using the mock capability flags adds 118, 109 and 101. §5.16 adds `expected_wire_request_at`, which asserts single elements of a request body by path, and its count rule names it. §8.4's exact positions add an event's `prompt_cache` and the elements `expected_wire_request_at` reaches, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
-- §5.11 follows llm-provider §7.1's two kinds of retry: entry *j* of `per_attempt_override` applies to the *j*-th output retry, and a transient retry resends the previous attempt's request. The `reask` stand-in gains `assistant`, which makes it return a pair, and `no_reask_when`, which makes it return no re-ask for a listed `finish_reason`. New stand-ins for the `accept` hook (`accept: {reject: ...}`) and a caller's classifier (`classifier: {transient_categories: [...]}`), and a new `expected.backoff_calls` assertion. §5.12 adds a bare `error_message` key for exact equality, by [proposal 0130](../../proposals/0130-llm-provider-call-retry-refinements.md)
+- §5.11 follows llm-provider §7.1's two kinds of retry: entry *j* of `per_attempt_override` applies to the *j*-th output retry, and a transient retry resends the previous attempt's request. The `reask` stand-in gains `assistant`, which makes it return a pair, and `no_reask_when`, which makes it return no re-ask for a listed `finish_reason`. New stand-ins for the `accept` hook (`accept: {reject: ...}`) and a caller's classifier (`classifier: {transient_categories: [...]}`), and new `expected.backoff_calls` and `expected.on_retry_calls` assertions. §5.1's `calls_llm` `retry` key names all four entries. §5.12 adds a bare `error_message` key for exact equality, and its `output_content` covers content the `accept` hook rejected, by [proposal 0130](../../proposals/0130-llm-provider-call-retry-refinements.md)

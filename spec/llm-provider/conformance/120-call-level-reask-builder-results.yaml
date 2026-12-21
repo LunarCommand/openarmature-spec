@@ -15,8 +15,10 @@
 cases:
   - name: pair_replaces_the_echoed_output
     description: |
-      The builder returns a pair. Attempt 1 appends the pair's assistant
-      content, not attempt 0's output, then its user content.
+      The builder returns a pair after each failure. Attempt 1 appends the
+      pair's assistant content, not attempt 0's output, then its user content.
+      Attempt 2 carries that pair forward and appends a second one, so neither
+      failed output appears in any request.
     call:
       operation: complete
       messages: [{role: user, content: "Generate a person record."}]
@@ -28,8 +30,7 @@ cases:
         required: [name, age]
         additionalProperties: false
       retry:
-        max_attempts: 2
-        backoff: {type: deterministic, seconds: 0}
+        max_attempts: 3
         reask:
           template: "Return only the JSON object."
           assistant: "[previous reply omitted]"
@@ -47,6 +48,16 @@ cases:
             usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
         - status: 200
           body:
+            id: cc-120-h
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Di","age":"thirty-five"}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 28, completion_tokens: 12, total_tokens: 40}
+        - status: 200
+          body:
             id: cc-120-b
             object: chat.completion
             model: gpt-test
@@ -54,7 +65,7 @@ cases:
               - index: 0
                 message: {role: assistant, content: '{"name":"Di","age":35}'}
                 finish_reason: stop
-            usage: {prompt_tokens: 28, completion_tokens: 9, total_tokens: 37}
+            usage: {prompt_tokens: 36, completion_tokens: 9, total_tokens: 45}
     expected:
       response:
         message: {role: assistant, content: '{"name":"Di","age":35}', tool_calls: null}
@@ -65,6 +76,13 @@ cases:
         - appended_messages:
             - {role: assistant, content: "[previous reply omitted]"}
             - {role: user, content: "Return only the JSON object."}
+        - appended_messages:
+            - {role: assistant, content: "[previous reply omitted]"}
+            - {role: user, content: "Return only the JSON object."}
+            - {role: assistant, content: "[previous reply omitted]"}
+            - {role: user, content: "Return only the JSON object."}
+      backoff_calls: []
+      on_retry_calls: [0, 1]
       llm_spans:
         - attempt_index: 0
           attributes:
@@ -74,6 +92,11 @@ cases:
         - attempt_index: 1
           attributes:
             "openarmature.llm.attempt_index": 1
+            "openarmature.llm.retry_reason": reask
+          error_category: structured_output_invalid
+        - attempt_index: 2
+          attributes:
+            "openarmature.llm.attempt_index": 2
             "openarmature.llm.retry_reason": reask
           error_category: null
 
@@ -143,6 +166,7 @@ cases:
             - {role: assistant, content: '{"name":"Ed"}'}
             - {role: user, content: 'Fix {"name":"Ed"}'}
       backoff_calls: []
+      on_retry_calls: [0, 1]
       llm_spans:
         - attempt_index: 0
           attributes:
@@ -164,7 +188,8 @@ cases:
     description: |
       The builder returns a pair whose assistant content is empty. The call
       raises provider_invalid_request after attempt 0, and the second mock
-      response is never consumed.
+      response is never consumed. on_retry is not called, since no further
+      request is sent, and attempt 0's span keeps its own category.
     call:
       operation: complete
       messages: [{role: user, content: "Generate a person record."}]
@@ -210,3 +235,10 @@ cases:
         category: provider_invalid_request
       wire_requests:
         - appended_messages: []
+      on_retry_calls: []
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
