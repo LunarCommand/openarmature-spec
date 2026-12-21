@@ -7,7 +7,7 @@ lifecycle and the proposal template.
 
 | #    | Title                                       | Capability          | Status   | Python          | TypeScript |
 |------|---------------------------------------------|---------------------|----------|-----------------|------------|
-| [0134](proposals/0134-llm-provider-openai-cache-breakpoint-lifetime.md) | OpenAI cache breakpoints carry no lifetime | llm-provider | Accepted | Pending         | —          |
+| [0134](proposals/0134-llm-provider-openai-cache-breakpoint-lifetime.md) | OpenAI cache breakpoints carry no lifetime | llm-provider | Accepted | Shipped (0.19.0)| —          |
 | [0133](proposals/0133-llm-provider-anthropic-gemini-request-mapping.md) | Anthropic and Gemini requests: managed keys, parallel tool calls and tool errors | llm-provider | Draft | —               | —          |
 | [0132](proposals/0132-observability-provider-span-exception-text.md) | Provider-span exception text under the payload flag | observability | Draft | —               | —          |
 | [0131](proposals/0131-observability-retry-attempts.md) | A retried call's attempts on the record | observability | Draft | —               | —          |
