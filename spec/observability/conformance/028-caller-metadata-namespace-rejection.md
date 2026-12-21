@@ -66,6 +66,9 @@ error BEFORE any work begins — no spans emitted, no observability backend arti
 17. `rejects_reserved_oa_name_cache_breakpoints`: caller key `cache_breakpoints` (an OA
     generation-metadata name, §8.4.3, carrying the call's cache breakpoint locators; added by proposal
     0129). Rejected at `invoke()` entry.
+18. `rejects_reserved_oa_name_call_attempts`: caller key `call_attempts` (an OA generation-metadata name,
+    §8.4.3, carrying a retried call's attempt summary; added by proposal 0131). Rejected at `invoke()`
+    entry.
 
 **Harness extensions:**
 

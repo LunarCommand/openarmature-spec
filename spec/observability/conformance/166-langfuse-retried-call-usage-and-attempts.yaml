@@ -1,0 +1,312 @@
+# observability §8.4.3 under call-level retry (proposal 0131).
+#
+# A retried call still renders as one Generation. Its `usageDetails` counts
+# every attempt the call dispatched: each key is the sum, over the terminal
+# event's `attempts`, of the value §8.4.3's rows give for that attempt's
+# usage, with the omission and subtraction rules applied to each attempt on
+# its own. An attempt with a null usage contributes nothing. When the call
+# made more than one attempt, `metadata.call_attempts` carries the attempt
+# records, ungated by the payload flag. A single-attempt call omits it.
+#
+# Harness notes for this fixture:
+#   - Under call-level retry each wire attempt takes the next `mock_llm` entry.
+#   - Every case keeps the default payload posture
+#     (`disable_provider_payload: true`), so `call_attempts` is shown to be
+#     ungated.
+#   - `usageDetails` matches by the keys it names, and
+#     `usageDetails_absent_keys` lists the keys that must be missing, as in
+#     fixture 162. `call_attempts` is a list inside metadata, so it compares
+#     complete and in order, and each record matches by the keys it names
+#     (conformance-adapter §8.4).
+#   - The OpenAI mock reports a cache read as
+#     `usage.prompt_tokens_details.cached_tokens` (llm-provider §8.1), which
+#     the attempt's usage record carries as `cached_tokens`.
+
+cases:
+  - name: reask_sums_usage_and_carries_attempts
+    description: |
+      Attempt 0 lacks "age". It reports prompt_tokens 100, of which 60 were
+      read from the cache, and completion_tokens 10. The re-ask's attempt 1
+      returns a valid object with prompt_tokens 130, no cache read, and
+      completion_tokens 12. usageDetails is input 170 (40 + 130),
+      input_cache_read 60 (attempt 0 alone reports one), output 22 and total
+      252, with no cache-creation key. metadata.call_attempts holds both
+      records, and metadata.finish_reason is the last attempt's.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Generate a person record."}]
+          model: gpt-test
+          stores_response_in: answer
+          retry:
+            max_attempts: 2
+            backoff: {type: deterministic, seconds: 0}
+            reask: {template: "Return the full JSON object."}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-166a-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Cy"}'}, finish_reason: stop}
+          usage:
+            prompt_tokens: 100
+            completion_tokens: 10
+            total_tokens: 110
+            prompt_tokens_details: {cached_tokens: 60}
+      - status: 200
+        body:
+          id: cc-166a-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Cy","age":42}'}, finish_reason: stop}
+          usage: {prompt_tokens: 130, completion_tokens: 12, total_tokens: 142}
+    otel_observer: {}
+    langfuse_observer: {}
+    expected:
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 170
+                  input_cache_read: 60
+                  output: 22
+                  total: 252
+                usageDetails_absent_keys:
+                  [input_cache_creation, input_cache_creation_1h, input_cache_creation_5m]
+                metadata:
+                  finish_reason: stop
+                  call_attempts:
+                    - attempt_index: 0
+                      retry_reason: null
+                      finish_reason: stop
+                      error_category: structured_output_invalid
+                      usage: {prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, cached_tokens: 60}
+                    - attempt_index: 1
+                      retry_reason: reask
+                      finish_reason: stop
+                      error_category: null
+                      usage: {prompt_tokens: 130, completion_tokens: 12, total_tokens: 142}
+                children: []
+
+  - name: transient_attempt_adds_nothing
+    description: |
+      Attempt 0 gets a 503, and attempt 1 succeeds with usage {5, 1, 6}. The
+      transient attempt has no usage, so usageDetails is attempt 1's alone.
+      metadata.call_attempts holds both records, attempt 0's with a null
+      usage and finish_reason.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "hi"}]
+          model: gpt-test
+          stores_response_in: answer
+          retry:
+            max_attempts: 2
+            backoff: {type: deterministic, seconds: 0}
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 503
+        body:
+          error: {message: "service unavailable"}
+      - status: 200
+        body:
+          id: cc-166b-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: "hello"}, finish_reason: stop}
+          usage: {prompt_tokens: 5, completion_tokens: 1, total_tokens: 6}
+    otel_observer: {}
+    langfuse_observer: {}
+    expected:
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 5
+                  output: 1
+                  total: 6
+                usageDetails_absent_keys:
+                  - input_cache_read
+                  - input_cache_creation
+                  - input_cache_creation_1h
+                  - input_cache_creation_5m
+                metadata:
+                  call_attempts:
+                    - attempt_index: 0
+                      retry_reason: null
+                      finish_reason: null
+                      error_category: provider_unavailable
+                      usage: null
+                    - attempt_index: 1
+                      retry_reason: transient
+                      finish_reason: stop
+                      error_category: null
+                      usage: {prompt_tokens: 5, completion_tokens: 1, total_tokens: 6}
+                children: []
+
+  - name: single_attempt_call_omits_call_attempts
+    description: |
+      A call with no call-level retry. Its Generation carries its one
+      attempt's usage, and no metadata.call_attempts.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "hi"}]
+          model: gpt-test
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-166c
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: "hello"}, finish_reason: stop}
+          usage: {prompt_tokens: 5, completion_tokens: 1, total_tokens: 6}
+    otel_observer: {}
+    langfuse_observer: {}
+    expected:
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 5
+                  output: 1
+                  total: 6
+                metadata:
+                  finish_reason: stop
+                metadata_absent: [call_attempts]
+                children: []
+
+  - name: failed_generation_carries_earlier_usage
+    description: |
+      Attempt 0 lacks "age" with usage {20, 6, 26}. The re-ask's attempt 1
+      gets a 503, the last attempt, and the call raises provider_unavailable.
+      That category carries no response of its own, but the failed Generation
+      still carries attempt 0's usage in usageDetails, and
+      metadata.call_attempts holds both records.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Generate a person record."}]
+          model: gpt-test
+          stores_response_in: answer
+          retry:
+            max_attempts: 2
+            backoff: {type: deterministic, seconds: 0}
+            reask: {template: "Return the full JSON object."}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-166d-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Di"}'}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+      - status: 503
+        body:
+          error: {message: "service unavailable"}
+    otel_observer: {}
+    langfuse_observer: {}
+    expected_error:
+      category: provider_unavailable
+      raised_from: ask
+    expected:
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                level: ERROR
+                statusMessage: "provider_unavailable"
+                usageDetails:
+                  input: 20
+                  output: 6
+                  total: 26
+                usageDetails_absent_keys:
+                  - input_cache_read
+                  - input_cache_creation
+                  - input_cache_creation_1h
+                  - input_cache_creation_5m
+                metadata:
+                  call_attempts:
+                    - attempt_index: 0
+                      retry_reason: null
+                      finish_reason: stop
+                      error_category: structured_output_invalid
+                      usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+                    - attempt_index: 1
+                      retry_reason: reask
+                      finish_reason: null
+                      error_category: provider_unavailable
+                      usage: null
+                children: []

@@ -1,0 +1,657 @@
+# graph-engine §6 `attempts` and observability §5.5
+# `openarmature.llm.retry_reason` (proposal 0131).
+#
+# The call's terminal typed event carries `attempts`: one record per attempt
+# whose request was dispatched, in attempt order, each with `attempt_index`,
+# `retry_reason`, `finish_reason`, `error_category` and `usage`. A transient
+# attempt's `finish_reason` and `usage` are null. A plain call has one record,
+# and a call rejected before sending has none. When the call fails after its
+# last dispatched attempt, before the next request goes out, no record
+# describes the failure, and the last record keeps its attempt's own outcome.
+# An exception with a §7 category from the reask builder or the accept hook
+# ends the call with an LlmFailedEvent of that category; the conformance
+# stand-ins raise provider_unavailable (conformance-adapter §5.11). Each
+# attempt's span from attempt 1 on carries `openarmature.llm.retry_reason`,
+# with the payload flag on or off.
+#
+# Harness notes for this fixture:
+#   - Under call-level retry each wire attempt takes the next `mock_llm` entry.
+#     A caught attempt emits no typed event (graph-engine §6, as in fixtures
+#     116 and 161), so each case asserts the call's single terminal event
+#     through `contains_event`, with `event_counts` pinning that it is the only
+#     one.
+#   - `attempts` is a list inside event data, so it compares complete and in
+#     order, and each record matches by the keys it names (conformance-adapter
+#     §8.4). Every case names all five keys of every record.
+#   - `llm_spans` lists one entry per LLM provider span, in attempt order
+#     (conformance-adapter §5.11).
+#   - Cases 1 and 2 differ in the payload flag: case 1 keeps the default
+#     (`disable_provider_payload: true`), case 2 sets it to false. Both assert
+#     `retry_reason` on attempt 1's span and the full `attempts` list.
+
+cases:
+  - name: reask_success_two_records
+    description: |
+      Attempt 0's content lacks "age" and fails validation. The re-ask's
+      attempt 1 returns a valid object, and the call completes. The completion
+      event's attempts hold two records: attempt 0 with
+      structured_output_invalid, its finish_reason and usage, and attempt 1
+      with retry_reason reask and a null error_category. The last record
+      agrees with the event's own finish_reason and usage. Payloads are off,
+      and attempt 1's span still carries retry_reason.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Generate a person record."}]
+          model: gpt-test
+          stores_response_in: answer
+          retry:
+            max_attempts: 2
+            backoff: {type: deterministic, seconds: 0}
+            reask: {template: "Return the full JSON object."}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-164a-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Alice"}'}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+      - status: 200
+        body:
+          id: cc-164a-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Alice","age":30}'}, finish_reason: stop}
+          usage: {prompt_tokens: 40, completion_tokens: 9, total_tokens: 49}
+    otel_observer: {}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
+        - attempt_index: 1
+          attributes:
+            "openarmature.llm.attempt_index": 1
+            "openarmature.llm.retry_reason": reask
+          error_category: null
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              finish_reason: stop
+              usage: {prompt_tokens: 40, completion_tokens: 9, total_tokens: 49}
+              attempts:
+                - attempt_index: 0
+                  retry_reason: null
+                  finish_reason: stop
+                  error_category: structured_output_invalid
+                  usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+                - attempt_index: 1
+                  retry_reason: reask
+                  finish_reason: stop
+                  error_category: null
+                  usage: {prompt_tokens: 40, completion_tokens: 9, total_tokens: 49}
+          event_counts:
+            - {event_type: LlmCompletionEvent, count: 1}
+            - {event_type: LlmFailedEvent, count: 0}
+
+  - name: exhausted_call_records_every_attempt
+    description: |
+      Both attempts lack "age", and the budget runs out. The failure event's
+      attempts hold one record per attempt, and the last record agrees with
+      the event's own error_category, finish_reason and usage. Payloads are
+      on, and attempt 1's span carries retry_reason as it does with payloads
+      off.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Generate a person record."}]
+          model: gpt-test
+          stores_response_in: answer
+          retry:
+            max_attempts: 2
+            backoff: {type: deterministic, seconds: 0}
+            reask: {template: "Return the full JSON object."}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-164b-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Ann"}'}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+      - status: 200
+        body:
+          id: cc-164b-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Ann"}'}, finish_reason: stop}
+          usage: {prompt_tokens: 44, completion_tokens: 6, total_tokens: 50}
+    otel_observer:
+      disable_provider_payload: false
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected_error:
+      category: structured_output_invalid
+      raised_from: ask
+    expected:
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
+        - attempt_index: 1
+          attributes:
+            "openarmature.llm.attempt_index": 1
+            "openarmature.llm.retry_reason": reask
+          error_category: structured_output_invalid
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmFailedEvent
+            fields:
+              error_category: structured_output_invalid
+              finish_reason: stop
+              usage: {prompt_tokens: 44, completion_tokens: 6, total_tokens: 50}
+              attempts:
+                - attempt_index: 0
+                  retry_reason: null
+                  finish_reason: stop
+                  error_category: structured_output_invalid
+                  usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+                - attempt_index: 1
+                  retry_reason: reask
+                  finish_reason: stop
+                  error_category: structured_output_invalid
+                  usage: {prompt_tokens: 44, completion_tokens: 6, total_tokens: 50}
+          event_counts:
+            - {event_type: LlmCompletionEvent, count: 0}
+            - {event_type: LlmFailedEvent, count: 1}
+
+  - name: transient_attempt_has_no_response
+    description: |
+      Attempt 0 gets a 503, and attempt 1 succeeds. Attempt 0 produced no
+      response, so its record's finish_reason and usage are null, and its
+      error_category is provider_unavailable. Attempt 1's record and span
+      carry retry_reason transient.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "hi"}]
+          model: gpt-test
+          stores_response_in: answer
+          retry:
+            max_attempts: 2
+            backoff: {type: deterministic, seconds: 0}
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 503
+        body:
+          error: {message: "service unavailable"}
+      - status: 200
+        body:
+          id: cc-164c-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: "hello"}, finish_reason: stop}
+          usage: {prompt_tokens: 5, completion_tokens: 1, total_tokens: 6}
+    otel_observer: {}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: provider_unavailable
+        - attempt_index: 1
+          attributes:
+            "openarmature.llm.attempt_index": 1
+            "openarmature.llm.retry_reason": transient
+          error_category: null
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              finish_reason: stop
+              usage: {prompt_tokens: 5, completion_tokens: 1, total_tokens: 6}
+              attempts:
+                - attempt_index: 0
+                  retry_reason: null
+                  finish_reason: null
+                  error_category: provider_unavailable
+                  usage: null
+                - attempt_index: 1
+                  retry_reason: transient
+                  finish_reason: stop
+                  error_category: null
+                  usage: {prompt_tokens: 5, completion_tokens: 1, total_tokens: 6}
+          event_counts:
+            - {event_type: LlmCompletionEvent, count: 1}
+            - {event_type: LlmFailedEvent, count: 0}
+
+  - name: call_without_retry_has_one_record
+    description: |
+      A call with no call-level retry. Its completion event's attempts hold
+      one record, with a null retry_reason, and its one span carries no
+      retry_reason.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "hi"}]
+          model: gpt-test
+          stores_response_in: answer
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-164d
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: "hello"}, finish_reason: stop}
+          usage: {prompt_tokens: 5, completion_tokens: 1, total_tokens: 6}
+    otel_observer: {}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: null
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              attempts:
+                - attempt_index: 0
+                  retry_reason: null
+                  finish_reason: stop
+                  error_category: null
+                  usage: {prompt_tokens: 5, completion_tokens: 1, total_tokens: 6}
+          event_counts:
+            - {event_type: LlmCompletionEvent, count: 1}
+            - {event_type: LlmFailedEvent, count: 0}
+
+  - name: call_rejected_before_sending_has_no_records
+    description: |
+      A schema is supplied, but the call's extras carry a conflicting
+      response_format, which llm-provider §8.1.5 rejects before sending with
+      provider_invalid_request. No request was dispatched, so the failure
+      event's attempts list is empty. Whether such a call gets an LLM span is
+      not specified, so this case asserts only the event.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Generate a person record."}]
+          model: gpt-test
+          stores_response_in: answer
+          config:
+            extras:
+              response_format: {type: json_object}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      # Never requested: the call is rejected before sending.
+      - status: 200
+        body:
+          id: cc-164e
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Alice","age":30}'}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+    otel_observer: {}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected_error:
+      category: provider_invalid_request
+      raised_from: ask
+    expected:
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmFailedEvent
+            fields:
+              error_category: provider_invalid_request
+              attempts: []
+          event_counts:
+            - {event_type: LlmCompletionEvent, count: 0}
+            - {event_type: LlmFailedEvent, count: 1}
+
+  - name: failure_after_last_attempt_has_no_record
+    description: |
+      Attempt 0's content lacks "age", and the reask builder returns a pair
+      with empty assistant content. The call fails with
+      provider_invalid_request before a second request goes out, and the
+      second mock response is never consumed. The failure event's attempts
+      hold attempt 0's record alone, with structured_output_invalid, so the
+      event's own error_category differs from the last record's. Attempt 0's
+      span keeps its own category (llm-provider §7.1).
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Generate a person record."}]
+          model: gpt-test
+          stores_response_in: answer
+          retry:
+            max_attempts: 3
+            backoff: {type: deterministic, seconds: 0}
+            reask: {template: "Fix it.", assistant: ""}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-164f-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Fay"}'}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+      # Never consumed: the empty pair fails the call before a second request.
+      - status: 200
+        body:
+          id: cc-164f-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Fay","age":29}'}, finish_reason: stop}
+          usage: {prompt_tokens: 28, completion_tokens: 9, total_tokens: 37}
+    otel_observer: {}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected_error:
+      category: provider_invalid_request
+      raised_from: ask
+    expected:
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmFailedEvent
+            fields:
+              error_category: provider_invalid_request
+              finish_reason: null
+              usage: null
+              attempts:
+                - attempt_index: 0
+                  retry_reason: null
+                  finish_reason: stop
+                  error_category: structured_output_invalid
+                  usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+          event_counts:
+            - {event_type: LlmCompletionEvent, count: 0}
+            - {event_type: LlmFailedEvent, count: 1}
+
+  - name: builder_exception_with_category_ends_with_failure_event
+    description: |
+      Attempt 0's content lacks "age", and the reask builder raises instead of
+      returning. The stand-in's exception carries provider_unavailable
+      (conformance-adapter §5.11), so the call ends with an LlmFailedEvent of
+      that category, and the second mock response is never consumed. No
+      request was sent for the failure, so the event's finish_reason and
+      usage are null, and attempts hold attempt 0's record alone, with its
+      own structured_output_invalid. Attempt 0's span keeps that category.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Generate a person record."}]
+          model: gpt-test
+          stores_response_in: answer
+          retry:
+            max_attempts: 3
+            backoff: {type: deterministic, seconds: 0}
+            reask: {raises: "reask builder failed"}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-164g-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Gus"}'}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+      # Never consumed: the builder's exception ends the call after attempt 0.
+      - status: 200
+        body:
+          id: cc-164g-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Gus","age":51}'}, finish_reason: stop}
+          usage: {prompt_tokens: 28, completion_tokens: 9, total_tokens: 37}
+    otel_observer: {}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected_error:
+      category: provider_unavailable
+      raised_from: ask
+    expected:
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmFailedEvent
+            fields:
+              error_category: provider_unavailable
+              finish_reason: null
+              usage: null
+              attempts:
+                - attempt_index: 0
+                  retry_reason: null
+                  finish_reason: stop
+                  error_category: structured_output_invalid
+                  usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+          event_counts:
+            - {event_type: LlmCompletionEvent, count: 0}
+            - {event_type: LlmFailedEvent, count: 1}
+
+  - name: hook_exception_on_valid_content_keeps_a_null_category
+    description: |
+      Attempt 0's object validates, and the accept hook raises instead of
+      returning. The stand-in's exception carries provider_unavailable, so
+      the call ends with an LlmFailedEvent of that category. Attempt 0 had no
+      failure of its own, so its record carries a null error_category beside
+      its finish_reason and usage, and its span carries no error category.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Generate a person record."}]
+          model: gpt-test
+          stores_response_in: answer
+          retry:
+            max_attempts: 3
+            backoff: {type: deterministic, seconds: 0}
+            reask: {template: "Return the full JSON object."}
+            accept:
+              reject: {}
+              raises: {0: "accept hook failed"}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-164h-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Hal","age":42}'}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+      # Never consumed: the hook's exception ends the call after attempt 0.
+      - status: 200
+        body:
+          id: cc-164h-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Hal","age":43}'}, finish_reason: stop}
+          usage: {prompt_tokens: 34, completion_tokens: 9, total_tokens: 43}
+    otel_observer: {}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected_error:
+      category: provider_unavailable
+      raised_from: ask
+    expected:
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: null
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmFailedEvent
+            fields:
+              error_category: provider_unavailable
+              finish_reason: null
+              usage: null
+              attempts:
+                - attempt_index: 0
+                  retry_reason: null
+                  finish_reason: stop
+                  error_category: null
+                  usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+          event_counts:
+            - {event_type: LlmCompletionEvent, count: 0}
+            - {event_type: LlmFailedEvent, count: 1}

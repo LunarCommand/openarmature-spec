@@ -46,8 +46,8 @@ description. Cases 5 and 6 give the hook an attempt it would reject but must nev
    error. The call raises that same error, one request is sent, and neither `on_retry` nor `backoff` is
    called. A `reask` template is supplied, so an implementation that treats the exception as a rejection
    sends a second request. The default classifier treats `provider_unavailable` as transient, so one that
-   passes the exception to its classifier retries. The span entry asserts no `error_category`, since §7.1
-   does not define one for this path.
+   passes the exception to its classifier retries. Attempt 0 had no failure of its own, so its span carries
+   no error category.
 
 **What passes:**
 
@@ -69,3 +69,4 @@ description. Cases 5 and 6 give the hook an attempt it would reject but must nev
 - A retry after a rejection labeled `transient` or `structured_output_invalid`, since it appended a pair.
 - In case 8, the hook's exception wrapped in another error or replaced by a categorized one, treated as a
   rejection and re-asked, or retried, or `on_retry` or `backoff` called.
+- In case 8, an error category on attempt 0's span, such as the hook error's `provider_unavailable`.

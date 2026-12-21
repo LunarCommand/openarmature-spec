@@ -823,11 +823,12 @@ The event carries the following typed fields:
 | `request_extras` | mapping | The `RuntimeConfig` extras pass-through bag per llm-provider §6 — vendor-specific sampling parameters callers supplied as un-declared fields. Values are opaque to the spec; the bag carries whatever the caller supplied, in the typed-event-native mapping form rather than the JSON-encoded string form observability §5.5.1 emits on the OTel span. Same privacy-gating posture as `input_messages`. Empty mapping when no extras were supplied. |
 | `prompt_cache` | mapping | The llm-provider §6 `prompt_cache` subfields the caller supplied, keyed `automatic` and `ttl`, with their values (a boolean, and `"short"` or `"long"`). **Absence is meaningful**, as for `request_params`: a subfield not in the mapping was not supplied, or was `null`. On a call rejected before sending because a subfield was malformed, that subfield is left out too. Empty mapping when the call supplied none. Settings, not payload: never gated by `disable_provider_payload`. |
 | `cache_breakpoints` | list of strings | One locator per cache breakpoint marker (llm-provider §3) on the request, in the form and order observability §5.5.16 defines. A locator's message index counts in `input_messages`. Empty when the request carries no marker. Positions, not payload: never gated by `disable_provider_payload`. |
-| `structured_output_path` | string \| null | Which path the mapping chose to obtain structured output, when `complete()` was called with a `response_schema` (llm-provider §5). `"native"` when the request carried the schema as the provider's native structured-output constraint in a form that constrains decoding (llm-provider §8.1.5 with `strict: true`, §8.2.5, §8.3.5). `"native_unenforced"` when it carried the schema natively in a form that does not (§8.1.5 with `strict: false` or without `strict`). `"tool_coercion"` when it carried the schema as a synthetic tool's input schema (§8.2.5.1). `"prompt_augmentation"` when the mapping took the prompt-augmentation fallback (§8.1.5.1, §8.2.5.1, §8.3.5.1), whatever the request's extras carry. Where a call issues more than one request, the path of the request whose outcome this event reports. Null when no `response_schema` was supplied, and null when no request was sent. A classification, not payload: never gated by `disable_provider_payload`. |
+| `structured_output_path` | string \| null | Which path the mapping chose to obtain structured output, when `complete()` was called with a `response_schema` (llm-provider §5). `"native"` when the request carried the schema as the provider's native structured-output constraint in a form that constrains decoding (llm-provider §8.1.5 with `strict: true`, §8.2.5, §8.3.5). `"native_unenforced"` when it carried the schema natively in a form that does not (§8.1.5 with `strict: false` or without `strict`). `"tool_coercion"` when it carried the schema as a synthetic tool's input schema (§8.2.5.1). `"prompt_augmentation"` when the mapping took the prompt-augmentation fallback (§8.1.5.1, §8.2.5.1, §8.3.5.1), whatever the request's extras carry. Where a call issues more than one request, the path of the request whose outcome this event reports. Null when no `response_schema` was supplied, and null when no request was dispatched. A classification, not payload: never gated by `disable_provider_payload`. |
 | `active_prompt` | record \| null | A snapshot of the active `Prompt` identity at LLM-call time, sourced from the implementation's prompt-context binding mechanism (the mechanism that drives the `openarmature.prompt.*` span attributes per prompt-management §12 / observability §8.4.4; specific mechanism per-language idiomatic). Fields: `{name, version, label, template_hash, rendered_hash}` matching the prompt-identity attribute family one-for-one. Null when the LLM call ran outside any prompt-context binding (no `openarmature.prompt.*` attributes would have been emitted on the span). |
 | `active_prompt_group` | record \| null | A snapshot of the active `PromptGroup` identity at LLM-call time, sourced from the same prompt-context binding mechanism. Fields: `{group_name}` matching the prompt-group attribute family per prompt-management §12 / observability §8.4.4. Null when no group was active. |
 | `token_budget` | record \| null | The active prompt's token budget at LLM-call time — `{input_max_tokens, total_max_tokens}`, each null when the prompt declared only the other. Sourced from `Prompt.token_budget` (prompt-management §3) via the same prompt-context binding that populates `active_prompt`. Null when no prompt was active or the active prompt declared no budget. The source the observability §11 token-budget instruments and the `openarmature.*.token_budget.*` span attributes render from (proposal 0083). |
 | `call_id` | string | A per-call disambiguator minted by the implementation. **Always present** (never null); implementations MUST mint a fresh identifier per `provider.complete()` call. The value MUST be stable for the call's lifetime and unique within the implementation's run. Wire shape unconstrained — any stable string format works. Distinct from `response_id` (which is the provider-returned identifier and MAY be absent or duplicated across providers); `call_id` is the implementation's own correlation token. |
+| `attempts` | list of records | The call's attempt summary: one record per attempt of this call whose request was dispatched, in attempt order. Each record carries `attempt_index` (int), the value on that attempt's span's `openarmature.llm.attempt_index` (observability §5.5); `retry_reason` (string \| null), why the attempt was scheduled, per llm-provider §7.1, and null on attempt 0; `finish_reason` (string \| null), the attempt's normalized finish reason (llm-provider §6), and null when the attempt produced no response; `error_category` (string \| null), the llm-provider §7 category the attempt failed with, and null when it succeeded; and `usage` (record \| null), the attempt's usage record in the shape of this event's `usage`, and null when the attempt produced no response. An attempt that produced no response failed before a §6 response existed: a transport failure, a provider error status, or a malformed body. A `structured_output_invalid` attempt produced a response, so its record carries that response's `finish_reason` and `usage`. A call made without call-level retry has one record. When the call's outcome is an attempt's own, as for a success or a failure the provider or the response caused, the last record describes that attempt and its fields agree with the event's own. Not payload: never gated by `disable_provider_payload`. |
 
 **Under call-level retry, the event describes the request its outcome came from.** Where llm-provider
 §7.1 issues more than one attempt for a call, the call's single typed event reports its last attempt's
@@ -836,12 +837,19 @@ outcome, and its `input_messages`, `request_params`, `request_extras`, `prompt_c
 configuration after any per-attempt override is merged. For `request_params`, "supplied on this call" means supplied for that attempt. The
 event's `attempt_index` stays the node-level index; the wire attempt's index is on that attempt's span
 (observability §5.5). `LlmFailedEvent` inherits this through its table's statement that it mirrors this
-event's request-side fields.
+event's request-side fields. `attempts` lists every attempt the call dispatched, while the event's
+response-side fields report the call's outcome. That is the last dispatched attempt's, except for a failure
+raised before the next request went out.
+
+**A request is dispatched** once the implementation hands it to the transport, whatever the transport then
+delivers. A connection that fails before any byte is written still dispatched its request. Only a call that
+the implementation's own pre-send validation rejects dispatches no request. This decides which attempts
+`attempts` lists, and when `structured_output_path` is null.
 
 `input_messages` is the message list as sent, so on the prompt-augmentation path it includes the schema
 directive the mapping added (llm-provider §8.1.5.1, §8.2.5.1, §8.3.5.1), as the span's
 `openarmature.llm.input.messages` does (observability §5.5.1). For a call rejected before any request was
-sent, it is the caller's message list, and `prompt_cache` and `cache_breakpoints` describe the caller's
+dispatched, it is the caller's message list, and `prompt_cache` and `cache_breakpoints` describe the caller's
 request.
 
 The event MUST be dispatched on the observer delivery queue at the point of LLM call completion (after
@@ -850,11 +858,8 @@ semantics follow the *Event delivery* rules above — strict-serial across the i
 async-delivered concurrently with graph execution, not blocking the engine's execution loop.
 
 The event is dispatched ONLY for LLM call completions that produce a structured response per
-llm-provider §6. Failure cases (provider exceptions, malformed responses) do NOT emit this event
-variant; a future `LlmCallFailedEvent` typed variant MAY be added if downstream demand surfaces. The
-llm-provider §7 error categories — `provider_invalid_response`, `provider_unavailable`,
-`provider_authentication`, etc. — cover failure surfaces through the exception path, not the observer
-event surface.
+llm-provider §6. A call that fails, with any llm-provider §7 category, emits the typed `LlmFailedEvent`
+below instead, and never this event.
 
 Like the metadata-augmentation event above, `LlmCompletionEvent` carries no `phase` discriminator and
 is NOT subject to the `phases` subscription filter. Observers with a `phases: {"started"}` or
@@ -913,11 +918,12 @@ surface (null for every other §7 category):
 | `request_extras` | mapping | The `RuntimeConfig` extras pass-through bag per llm-provider §6. Same shape and privacy posture as on `LlmCompletionEvent`. Empty mapping when no extras were supplied. |
 | `prompt_cache` | mapping | The llm-provider §6 `prompt_cache` subfields the caller supplied. Same shape and absence semantics as on `LlmCompletionEvent`, so a subfield malformed on a call rejected before sending is left out. Never gated by `disable_provider_payload`. |
 | `cache_breakpoints` | list of strings | The cache breakpoint locators of the request, as on `LlmCompletionEvent`. Never gated by `disable_provider_payload`. |
-| `structured_output_path` | string \| null | Which path the mapping chose to obtain structured output, when `complete()` was called with a `response_schema` (llm-provider §5). `"native"` when the request carried the schema as the provider's native structured-output constraint in a form that constrains decoding (llm-provider §8.1.5 with `strict: true`, §8.2.5, §8.3.5). `"native_unenforced"` when it carried the schema natively in a form that does not (§8.1.5 with `strict: false` or without `strict`). `"tool_coercion"` when it carried the schema as a synthetic tool's input schema (§8.2.5.1). `"prompt_augmentation"` when the mapping took the prompt-augmentation fallback (§8.1.5.1, §8.2.5.1, §8.3.5.1), whatever the request's extras carry. Where a call issues more than one request, the path of the request whose outcome this event reports. Null when no `response_schema` was supplied, and null when no request was sent. A classification, not payload: never gated by `disable_provider_payload`. |
+| `structured_output_path` | string \| null | Which path the mapping chose to obtain structured output, when `complete()` was called with a `response_schema` (llm-provider §5). `"native"` when the request carried the schema as the provider's native structured-output constraint in a form that constrains decoding (llm-provider §8.1.5 with `strict: true`, §8.2.5, §8.3.5). `"native_unenforced"` when it carried the schema natively in a form that does not (§8.1.5 with `strict: false` or without `strict`). `"tool_coercion"` when it carried the schema as a synthetic tool's input schema (§8.2.5.1). `"prompt_augmentation"` when the mapping took the prompt-augmentation fallback (§8.1.5.1, §8.2.5.1, §8.3.5.1), whatever the request's extras carry. Where a call issues more than one request, the path of the request whose outcome this event reports. Null when no `response_schema` was supplied, and null when no request was dispatched. A classification, not payload: never gated by `disable_provider_payload`. |
 | `active_prompt` | record \| null | A snapshot of the active `Prompt` identity at LLM-call time, sourced from the implementation's prompt-context binding mechanism. Same fields and nullability as on `LlmCompletionEvent`. |
 | `active_prompt_group` | record \| null | A snapshot of the active `PromptGroup` identity at LLM-call time. Same fields and nullability as on `LlmCompletionEvent`. |
 | `token_budget` | record \| null | The active prompt's token budget — same field and source as on `LlmCompletionEvent` (prompt-management §3 `Prompt.token_budget`). Null when no active prompt or no declared budget. Budget **evaluation** (the exceeded signal + §11 instruments) occurs on this variant only for `structured_output_invalid` — the failure category carrying `usage` (proposal 0082); other categories carry no usage to compare against, so the field may be populated but no evaluation occurs. See observability §5.5 / §11.2 (proposal 0083). |
 | `call_id` | string | A per-call disambiguator minted by the implementation. **Always present** (never null); freshly minted per `provider.complete()` call. Same contract as on `LlmCompletionEvent` — a failed call gets its own `call_id`, distinct from any retry-attempt sibling. |
+| `attempts` | list of records | The call's attempt summary, with the same record shape and rules as on `LlmCompletionEvent`. A call rejected before any request was dispatched has none. A call can also fail after its last dispatched attempt, before the next request goes out: a re-ask pair with empty `assistant` content fails with `provider_invalid_request` that way, and so does an exception with a §7 category from the `reask` builder or the `accept` hook (llm-provider §7.1). No record then describes the failure. The last record keeps its attempt's own outcome, with a null `error_category` when that attempt had no failure of its own, as when the hook raised on content that validated, and the event's `error_category` differs from the last record's. Never gated by `disable_provider_payload`. |
 | `error_category` | string | The llm-provider §7 normative error category the provider call raised. One of `provider_authentication`, `provider_unavailable`, `provider_invalid_model`, `provider_model_not_loaded`, `provider_rate_limit`, `provider_invalid_response`, `provider_invalid_request`, `provider_unsupported_content_block`, `structured_output_invalid` per the §7 enumeration; new categories added by future llm-provider proposals extend the enum naturally. Always present. |
 | `error_type` | string \| null | OPTIONAL impl-level / vendor-specific error type or code (e.g., the upstream exception class name, or a vendor error code like OpenAI's `rate_limit_exceeded` before normalization to `provider_rate_limit`). Provides per-error-source detail beyond the normative category. Null when no impl-side type is available. |
 | `error_message` | string | The human-readable error message from the raised exception. Always present (the empty string when the exception carried no message). |
@@ -947,23 +953,25 @@ of the success-only response-side fields"* framing unchanged — they have no st
 §7 category gives them a response body. `LlmFailedEvent` is the sole failure variant carrying a
 response-side surface.
 
-The event MUST be dispatched on the observer delivery queue at the point of LLM call failure (after
-the §7 category exception is raised — whether by the provider or by the implementation's pre-send
-validation layer per llm-provider §7 — and before the exception propagates to the caller). Delivery
+The event MUST be dispatched on the observer delivery queue at the point of LLM call failure: after the §7
+category exception is raised and before it propagates to the caller. The exception may come from the
+provider, from the implementation's pre-send validation layer (llm-provider §7), or from the caller's
+`reask` builder or `accept` hook, whose exception propagates unchanged (llm-provider §7.1). Delivery
 semantics follow the *Event delivery* rules above — strict-serial across the invocation,
 async-delivered concurrently with graph execution, not blocking the engine's execution loop.
 
-The event is dispatched ONLY for LLM call failures that raise one of the llm-provider §7 error
-categories above. Successful completions emit `LlmCompletionEvent` per the contract above; the two
-variants are mutually exclusive on a given `provider.complete()` call. Implementations MUST NOT
-emit both `LlmCompletionEvent` and `LlmFailedEvent` for the same call.
+The event is dispatched ONLY for LLM call failures that raise one of the llm-provider §7 error categories
+above. An exception without a §7 category, such as one a caller's `reask` builder or `accept` hook raises,
+emits no failure event. Successful completions emit `LlmCompletionEvent` per the contract above; the two
+variants are mutually exclusive on a given `provider.complete()` call. Implementations MUST NOT emit both
+`LlmCompletionEvent` and `LlmFailedEvent` for the same call.
 
-**Exception-flow contract preserved.** The §7 category exception still raises out of
-`provider.complete()` per llm-provider §7 — whether the category was raised by the provider or by
-the implementation's pre-send validation layer; the typed event is dispatched alongside the
-exception, not in place of it. Callers handling exceptions see the exception path unchanged;
-observers consuming typed events see the failure event on the observer delivery queue. The two
-surfaces compose without conflict.
+**Exception-flow contract preserved.** The §7 category exception still raises out of `provider.complete()` per
+llm-provider §7, whoever raised it: the provider, the implementation's pre-send validation layer, or a
+caller's `reask` builder or `accept` hook (llm-provider §7.1). The typed event is dispatched alongside the
+exception, not in place of it. Callers handling exceptions see the exception path unchanged; observers
+consuming typed events see the failure event on the observer delivery queue. The two surfaces compose without
+conflict.
 
 Like the other typed event variants, `LlmFailedEvent` carries no `phase` discriminator and is NOT
 subject to the `phases` subscription filter. Observers filter via type discrimination on
@@ -1384,3 +1392,4 @@ Not covered by this specification; deferred to follow-on capabilities or proposa
 - §2 and §6 use language-neutral notation. Python's `None` becomes `null` and keyword arguments are written `name: value`. The `dedupe_append(key?)` signature marks its optional parameter with `?` in place of a `None` default, and §6's drain timeout example is a floating-point number of seconds in place of Python's `float`. No behavior change; spec v0.120.2 (clarification, no proposal)
 - §6 `LlmTokenEvent` is emitted for each non-empty streamed delta, and `chunk_index` counts the token events the call emitted, from 0 with no gaps, so an empty delta, which emits no event, leaves no hole in the sequence by [proposal 0128](../../proposals/0128-llm-provider-anthropic-gemini-streaming.md)
 - §6 `LlmCompletionEvent` and `LlmFailedEvent` gain `prompt_cache`, the caller's prompt-cache settings with a malformed subfield left out, and `cache_breakpoints`, the observability §5.5.16 locators of the request's cache breakpoint markers; neither is gated by `disable_provider_payload`. Their `input_messages` records carry no marker, and the `usage` row names `cache_creation_long_ttl_tokens`, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
+- §6 `LlmCompletionEvent` and `LlmFailedEvent` gain `attempts`, one record per attempt whose request was dispatched, each with `attempt_index`, `retry_reason`, `finish_reason`, `error_category` and `usage`; a transient attempt's `finish_reason` and `usage` are null, a call rejected before any request was dispatched has none, and a failure raised after the last dispatched attempt has no record of its own. A request counts as dispatched once the implementation hands it to the transport, and `structured_output_path`'s null rule and the rule for a call rejected before sending say "dispatched". An exception with a §7 category from the caller's `reask` builder or `accept` hook ends the call with an `LlmFailedEvent` of that category, whose `attempts` end with the last dispatched attempt's own record, null `error_category` included when the hook raised on content that validated; an exception without a §7 category emits no failure event. The stale sentence anticipating a future failure event gives way to a pointer to `LlmFailedEvent`, by [proposal 0131](../../proposals/0131-observability-retry-attempts.md)

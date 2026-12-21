@@ -1,0 +1,462 @@
+# observability §5.5.15 and §7 under call-level retry (proposal 0131).
+#
+# Each attempt's span carries `openarmature.llm.token_budget.exceeded`
+# evaluated from that attempt's own usage. The WARNING record (§7), the
+# Langfuse WARNING level and `token_budget_exceeded` flag (§8.4.3), and the
+# §11.2 token-budget instruments come once per call, from the terminal typed
+# event's usage. A call whose last attempt is within budget emits no WARNING
+# record and increments no counter. When the terminal event carries no usage,
+# only the attempt spans carry an evaluation. A WARNING record names the
+# attempt it evaluated.
+#
+# Harness notes for this fixture:
+#   - Capability, gated with `requires_capability` (conformance-adapter
+#     §5.17):
+#     * `token_budget_warning_log_record`: the implementation emits §7's
+#       token-budget WARNING log record when a budget is exceeded
+#       (observability §5.5.15, a SHOULD). Case 2 asserts the record's
+#       presence and is gated on it. The absence asserted in cases 1 and 3
+#       holds for every implementation, so those cases are ungated.
+#   - Under call-level retry each wire attempt takes the next `mock_llm` entry.
+#     A caught attempt emits no typed event (graph-engine §6), so each case
+#     asserts the call's single terminal event, each attempt's span through
+#     `llm_spans`, and the once-per-call surfaces.
+#   - `metrics` names every recorded measurement (conformance-adapter §5.8).
+#     §11 records a caught attempt's duration and token usage from the
+#     implementation's record of that attempt, so each attempt contributes its
+#     own token.usage and duration observations, as in fixture 088.
+#   - The prompt's `token_budget` in `prompt_backend` declares the bounds, and
+#     `renders_prompt:` makes the prompt active, as in fixture 131.
+
+cases:
+  - name: earlier_attempt_over_last_attempt_within
+    description: |
+      A total budget of 50. Attempt 0 is cut off at max_tokens with usage
+      {20, 64, 84}, over the bound, and fails structured_output_invalid. The
+      stand-in returns no re-ask for a "length" failure, so attempt 1 resends
+      the request and returns a valid object with usage {20, 5, 25}, within
+      the bound. Attempt 0's span carries exceeded true and attempt 1's false.
+      The call is within budget once: no WARNING record, a DEFAULT Langfuse
+      level with token_budget_exceeded false, no exceeded counter, and one
+      utilization observation of 0.5 from attempt 1.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        renders_prompt: classify
+        calls_llm:
+          model: gpt-test
+          messages: [{role: user, content: "Generate a person record."}]
+          stores_response_in: answer
+          config:
+            max_tokens: 64
+          retry:
+            max_attempts: 2
+            backoff: {type: deterministic, seconds: 0}
+            reask:
+              template: "Return the full JSON object."
+              no_reask_when: {finish_reason: [length]}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    enable_metrics: true
+    prompt_backend:
+      type: filesystem
+      prompts:
+        classify:
+          name: classify
+          version: "v7"
+          label: production
+          template: "classify this: {{topic}}"
+          template_hash: "abc123"
+          token_budget:
+            total_max_tokens: 50
+    render_variables:
+      topic: "weather"
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-165a-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            # Cut off mid-output at max_tokens.
+            - {index: 0, message: {role: assistant, content: '{"name":"Alice","age":'}, finish_reason: length}
+          # total_tokens 84 > total_max_tokens 50: attempt 0 is over the bound.
+          usage: {prompt_tokens: 20, completion_tokens: 64, total_tokens: 84}
+      - status: 200
+        body:
+          id: cc-165a-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Al","age":3}'}, finish_reason: stop}
+          # total_tokens 25 <= 50: the last attempt is within the bound.
+          usage: {prompt_tokens: 20, completion_tokens: 5, total_tokens: 25}
+    otel_observer: {}
+    langfuse_observer: {}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected:
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.prompt.token_budget.total_max_tokens": 50
+            "openarmature.llm.token_budget.exceeded": true
+          error_category: structured_output_invalid
+        - attempt_index: 1
+          attributes:
+            "openarmature.prompt.token_budget.total_max_tokens": 50
+            "openarmature.llm.token_budget.exceeded": false
+            "openarmature.llm.retry_reason": structured_output_invalid
+          error_category: null
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmCompletionEvent
+            fields:
+              usage: {prompt_tokens: 20, completion_tokens: 5, total_tokens: 25}
+              token_budget:
+                input_max_tokens: null
+                total_max_tokens: 50
+              attempts:
+                - attempt_index: 0
+                  retry_reason: null
+                  finish_reason: length
+                  error_category: structured_output_invalid
+                  usage: {prompt_tokens: 20, completion_tokens: 64, total_tokens: 84}
+                - attempt_index: 1
+                  retry_reason: structured_output_invalid
+                  finish_reason: stop
+                  error_category: null
+                  usage: {prompt_tokens: 20, completion_tokens: 5, total_tokens: 25}
+          event_counts:
+            - {event_type: LlmCompletionEvent, count: 1}
+            - {event_type: LlmFailedEvent, count: 0}
+      log_records_absent:
+        - event_name: openarmature.token_budget.exceeded
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                level: DEFAULT
+                metadata:
+                  token_budget:
+                    total_max_tokens: 50
+                  token_budget_exceeded: false
+                children: []
+      metrics:
+        # Once per call, from the last attempt: 25 / 50 = 0.5. No exceeded
+        # counter, though attempt 0 went over.
+        - instrument: "openarmature.gen_ai.client.token_budget.utilization"
+          value: 0.5
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            openarmature.gen_ai.token_budget.kind: "total"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+        # Attempt 0, from the implementation's record of the caught attempt.
+        - instrument: "openarmature.gen_ai.client.token.usage"
+          value: 20
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            openarmature.gen_ai.token.type: "input"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+        - instrument: "openarmature.gen_ai.client.token.usage"
+          value: 64
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            openarmature.gen_ai.token.type: "output"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+        - instrument: "openarmature.gen_ai.client.operation.duration"
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+            error.type: "structured_output_invalid"
+        # Attempt 1, from the completion event.
+        - instrument: "openarmature.gen_ai.client.token.usage"
+          value: 20
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            openarmature.gen_ai.token.type: "input"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+        - instrument: "openarmature.gen_ai.client.token.usage"
+          value: 5
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            openarmature.gen_ai.token.type: "output"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+        - instrument: "openarmature.gen_ai.client.operation.duration"
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+
+  - name: last_attempt_over_record_names_the_attempt
+    description: |
+      An input budget of 30. Attempt 0 lacks "age" with prompt_tokens 20,
+      within the bound. The re-ask's attempt 1 carries the echoed transcript,
+      reports prompt_tokens 40, over the bound, and succeeds. Exactly one
+      WARNING record is emitted, for the call, and it carries attempt_index 1
+      and retry_reason reask. Attempt 0's span carries exceeded false and
+      attempt 1's true, and the Langfuse flag is true.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        renders_prompt: classify
+        calls_llm:
+          model: gpt-test
+          messages: [{role: user, content: "Generate a person record."}]
+          stores_response_in: answer
+          retry:
+            max_attempts: 2
+            backoff: {type: deterministic, seconds: 0}
+            reask: {template: "Return the full JSON object."}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    prompt_backend:
+      type: filesystem
+      prompts:
+        classify:
+          name: classify
+          version: "v7"
+          label: production
+          template: "classify this: {{topic}}"
+          template_hash: "abc123"
+          token_budget:
+            input_max_tokens: 30
+    render_variables:
+      topic: "weather"
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-165b-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Bo"}'}, finish_reason: stop}
+          # prompt_tokens 20 <= input_max_tokens 30: within the bound.
+          usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+      - status: 200
+        body:
+          id: cc-165b-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Bo","age":41}'}, finish_reason: stop}
+          # prompt_tokens 40 > 30: the re-ask's transcript crosses the bound.
+          usage: {prompt_tokens: 40, completion_tokens: 9, total_tokens: 49}
+    requires_capability:
+      token_budget_warning_log_record: true
+    otel_observer: {}
+    langfuse_observer: {}
+    expected:
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.prompt.token_budget.input_max_tokens": 30
+            "openarmature.llm.token_budget.exceeded": false
+          error_category: structured_output_invalid
+        - attempt_index: 1
+          attributes:
+            "openarmature.prompt.token_budget.input_max_tokens": 30
+            "openarmature.llm.token_budget.exceeded": true
+            "openarmature.llm.retry_reason": reask
+          error_category: null
+      log_records:
+        - event_name: openarmature.token_budget.exceeded
+          count: 1
+        - level: WARNING
+          event_name: openarmature.token_budget.exceeded
+          attributes:
+            "openarmature.llm.attempt_index": 1
+            "openarmature.llm.retry_reason": reask
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                metadata:
+                  token_budget:
+                    input_max_tokens: 30
+                  token_budget_exceeded: true
+                children: []
+
+  - name: failure_after_last_attempt_spans_only
+    description: |
+      An input budget of 10. Attempt 0 lacks "age" with prompt_tokens 20, over
+      the bound, and the reask builder returns a pair with empty assistant
+      content, so the call fails with provider_invalid_request before a second
+      request. The failure event carries no usage, so nothing is evaluated
+      once per call: no WARNING record, no token_budget_exceeded flag on the
+      failed Generation, and no token-budget instrument. Attempt 0's span
+      still carries exceeded true. The failure sent no request of its own, so
+      it records no duration sample (§11), and the metrics are attempt 0's
+      alone.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        renders_prompt: classify
+        calls_llm:
+          model: gpt-test
+          messages: [{role: user, content: "Generate a person record."}]
+          stores_response_in: answer
+          retry:
+            max_attempts: 3
+            backoff: {type: deterministic, seconds: 0}
+            reask: {template: "Fix it.", assistant: ""}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    enable_metrics: true
+    prompt_backend:
+      type: filesystem
+      prompts:
+        classify:
+          name: classify
+          version: "v7"
+          label: production
+          template: "classify this: {{topic}}"
+          template_hash: "abc123"
+          token_budget:
+            input_max_tokens: 10
+    render_variables:
+      topic: "weather"
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-165c-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Fay"}'}, finish_reason: stop}
+          # prompt_tokens 20 > input_max_tokens 10: attempt 0 is over the bound.
+          usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+      # Never consumed: the empty pair fails the call before a second request.
+      - status: 200
+        body:
+          id: cc-165c-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Fay","age":29}'}, finish_reason: stop}
+          usage: {prompt_tokens: 28, completion_tokens: 9, total_tokens: 37}
+    otel_observer: {}
+    langfuse_observer: {}
+    typed_observers:
+      - name: collector
+        kind: typed_event_collector
+    expected_error:
+      category: provider_invalid_request
+      raised_from: ask
+    expected:
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.prompt.token_budget.input_max_tokens": 10
+            "openarmature.llm.token_budget.exceeded": true
+          error_category: structured_output_invalid
+      observers:
+        collector:
+          contains_event:
+            event_type: LlmFailedEvent
+            fields:
+              error_category: provider_invalid_request
+              usage: null
+              token_budget:
+                input_max_tokens: 10
+                total_max_tokens: null
+          event_counts:
+            - {event_type: LlmCompletionEvent, count: 0}
+            - {event_type: LlmFailedEvent, count: 1}
+      log_records_absent:
+        - event_name: openarmature.token_budget.exceeded
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                level: ERROR
+                statusMessage: "provider_invalid_request"
+                metadata:
+                  token_budget:
+                    input_max_tokens: 10
+                metadata_absent: [token_budget_exceeded]
+                children: []
+      metrics:
+        # Attempt 0's own token usage and duration, from the implementation's
+        # record of the attempt. The empty-pair failure sent no request, so it
+        # adds no duration sample, and the terminal event carries no usage, so
+        # no token-budget instrument records.
+        - instrument: "openarmature.gen_ai.client.token.usage"
+          value: 20
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            openarmature.gen_ai.token.type: "input"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+        - instrument: "openarmature.gen_ai.client.token.usage"
+          value: 6
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            openarmature.gen_ai.token.type: "output"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+        - instrument: "openarmature.gen_ai.client.operation.duration"
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+            error.type: "structured_output_invalid"

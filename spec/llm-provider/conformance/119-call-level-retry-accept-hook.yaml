@@ -450,10 +450,11 @@ cases:
         - appended_messages: []
       on_retry_calls: []
       backoff_calls: []
-      # No error_category: llm-provider §7.1 does not say what category the
-      # span of the attempt the hook was judging carries when the hook raises.
+      # Attempt 0 had no failure of its own, so its span carries no error
+      # category (llm-provider §7.1).
       llm_spans:
         - attempt_index: 0
           attributes:
             "openarmature.llm.attempt_index": 0
           attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: null

@@ -1,17 +1,16 @@
 # 053 — `LlmCompletionEvent` NOT emitted on LLM failure
 
 Verifies the completion-only scope of `LlmCompletionEvent` (per graph-engine §6 + observability
-§5.5.7). Failure cases (provider exceptions, malformed responses) do NOT emit the typed event;
-failures surface through the exception path per llm-provider §7's error categories. A future
-`LlmCallFailedEvent` typed variant MAY be added if downstream demand surfaces (out of scope for
-v1).
+§5.5.7). Failure cases (provider exceptions, malformed responses) do NOT emit this typed event. A
+failed call raises its llm-provider §7 category and emits the typed `LlmFailedEvent` instead
+(graph-engine §6), which this fixture does not assert.
 
 **Spec sections exercised:**
 
 - graph-engine §6 — The typed event is dispatched ONLY for completions producing a structured
   response per llm-provider §6; failure cases do NOT emit this event variant.
-- llm-provider §7 — `provider_unavailable` error category surfaces via the exception path, not
-  the observer event surface.
+- llm-provider §7: the `provider_unavailable` error category surfaces through the exception path
+  and `LlmFailedEvent`, not through `LlmCompletionEvent`.
 
 **Cases:**
 
