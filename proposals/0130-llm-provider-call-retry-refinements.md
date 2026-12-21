@@ -1,22 +1,26 @@
 # 0130: Call-Level Retry Refinements: an Accept Hook, Re-ask Results and Retry Reasons
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-12-13
-- **Accepted:** YYYY-MM-DD (filled in on acceptance)
+- **Accepted:** 2026-12-20
 - **Targets:**
   - spec/llm-provider/spec.md: modifies §5 (the llm-provider retry-config gains a third optional field,
-    `accept`); modifies §7 (`structured_output_invalid` also covers content the caller's `accept` hook
-    rejected, and for that content `error_message` is the hook's description); modifies §7.1 (the `accept`
-    hook; the `reask` builder returns a correction, an `assistant` and `user` pair, or no re-ask; a reply with
-    no text is not re-asked; the override schedule applies only to retries after a failed output, counted
-    among those retries; a transient retry resends the previous attempt's request; only a transient retry
-    consults `backoff`; `on_retry` fires before every retry; `retry_reason` comes from the prior attempt's
-    failure and gains the value `structured_output_invalid`; the stated reason for appending the failed
-    output as an `assistant` turn).
+    `accept`, and a rejection by it raises `structured_output_invalid`); modifies §7
+    (`structured_output_invalid` also covers content the caller's `accept` hook rejected, and for that content
+    `error_message` is the hook's description); modifies §7.1 (the `accept` hook; the `reask` builder returns a
+    correction, an `assistant` and `user` pair, or no re-ask; a reply with no text is not re-asked; the
+    override schedule applies only to retries after a failed output, counted among those retries; a transient
+    retry resends the previous attempt's request; only a transient retry consults `backoff`; `on_retry` fires
+    before every retry; `retry_reason` comes from the prior attempt's failure and gains the value
+    `structured_output_invalid`; the stated reason for appending the failed output as an `assistant` turn).
   - spec/conformance-adapter/spec.md: modifies §5.11 (the `per_attempt_override` directive's indexing follows
     §7.1: entry *j* applies to the *j*-th output retry; the `reask` stand-in gains `assistant` and
-    `no_reask_when`; a new `accept` stand-in; a new `expected.backoff_calls` assertion).
+    `no_reask_when`; new `accept` and `classifier` stand-ins; the `reask` and `accept` stand-ins can raise;
+    new `expected.backoff_calls` and `expected.on_retry_calls` assertions); modifies §5.8 (`raises` gains
+    `from_stand_in`, asserting that the call raised a stand-in's exception unchanged); modifies §5.12 (a bare
+    `error_message` key asserts the error's `error_message` exactly, and `output_content` covers content the
+    `accept` hook rejected); modifies §5.1 (`calls_llm`'s `retry` key names all four entries).
 - **Related:** 0050, 0082, 0095, 0126, 0131
 
 ## Summary
@@ -51,6 +55,9 @@ of this kind ten times per arm, retrying with the re-ask and retrying with attem
 | loops again, at temperature 0.6 | 3 of 10 | 7 of 8 |
 | recovers within two retries | about 9 in 10 | 2 of 9 |
 
+The plain retry sent attempt 0's messages ten times at each temperature. The re-ask arm could retry only
+after a loop: attempt 0 looped 9 times in 10, so 9 runs reached the first retry, and 8 reached the second.
+
 The model continues the pattern it is shown, and the correction doesn't outweigh it. The consumer turned the
 re-ask off. But the re-ask is still the right tool for a short reply that failed a check, and one call can meet
 both kinds of failure. So the choice belongs to the code that sees each failure, which is the builder.
@@ -77,23 +84,24 @@ retry-config with none of the three set, behaves as it does today.
 
 A new bullet under *Adaptive extensions*:
 
-> **`accept`: a caller acceptance check.** An optional function that receives a `Response` (§6) and returns
-> either `null`, accepting the response, or a string describing what failed, rejecting it. It applies only to a
-> call with a `response_schema`: supplied on a call without one, the call raises `provider_invalid_request`
-> before sending. The loop invokes it on each attempt whose content validated against `response_schema`, with
-> `parsed` populated, and on no other attempt. A response that skipped validation, such as one whose
+> **`accept`: a caller acceptance check.** An optional function that receives a `Response` (§6) and
+> returns either `null`, accepting the response, or a string describing what failed, rejecting it. Any
+> string rejects, the empty string included. It applies only to a call with a `response_schema`:
+> supplied on a call without one, the call MUST raise `provider_invalid_request` before sending. The loop
+> MUST invoke it on each attempt whose content validated against `response_schema`, with `parsed`
+> populated, and on no other attempt. A response that skipped validation, such as one whose
 > `finish_reason` is `"tool_calls"` (§6), is not passed to it.
 >
-> When the hook returns a string, the attempt fails as `structured_output_invalid` (§7), as it would
-> for a schema violation. `output_content`, `finish_reason` and `usage` are the response's, and `error_message`
-> is the hook's description, verbatim. From there the failure is handled like any other
-> `structured_output_invalid`: the `reask` builder, the classifier, the budget, the override schedule and the
-> error raised on the last attempt all apply unchanged. With no `reask` builder and the default classifier, a
-> rejection raises on first occurrence.
+> When the hook returns a string, the attempt MUST fail as `structured_output_invalid` (§7), as it would
+> for a schema violation. `output_content`, `finish_reason` and `usage` are the response's, and
+> `error_message` is the hook's description, verbatim. From there the failure is handled like any other
+> `structured_output_invalid`: the `reask` builder, the classifier, the budget, the override schedule
+> and the error raised on the last attempt all apply unchanged. With no `reask` builder and the default
+> classifier, a rejection raises on first occurrence.
 >
-> An exception the hook raises propagates and ends the call, as an exception from the `reask` builder does.
-> The hook MUST NOT mutate the response. The implementation adds no text to the description (charter §3.1
-> principle 7).
+> An exception the hook raises MUST propagate unchanged and end the call, and no further request is
+> sent. The hook MUST NOT mutate the response. The implementation MUST NOT add text to the description
+> (charter §3.1 principle 7).
 
 The hook returns a description rather than a correction. The builder already writes corrections, branching on
 the failure, so a rejection reaches it the way a schema violation does, and its `error_message` placeholder
@@ -115,19 +123,20 @@ the hook's description, verbatim, and the violation rules above do not apply.
 §7.1 says the loop appends the attempt's output as an `assistant` message, then "the content the builder
 returns" as a `user` message. That becomes:
 
-> The builder returns one of three results:
+> The builder returns one of three results, and every result consumes the same `max_attempts` budget:
 >
-> - **A correction:** message content, as today. The loop appends the attempt's output as an `assistant`
->   message, the text the error surfaces on `output_content`, then the correction as a `user` message.
-> - **A pair:** a record with an `assistant` field and a `user` field, each message content. The loop appends
->   the `assistant` content as the `assistant` message, in place of the attempt's output, then the `user`
->   content as the `user` message. The `assistant` content MUST NOT be empty (§3). An empty one fails the call
->   with `provider_invalid_request`, and no further request is sent.
-> - **No re-ask:** a distinguished result meaning "retry without a pair", expressed in the language's idiom,
->   for example a null return. The loop appends nothing, and the next attempt resends the working transcript as
->   it stands. An implementation MUST document how its builders express it.
+> **A correction**, which is message content. The loop appends the attempt's output as an `assistant`
+> message, the text the error surfaces on `output_content` (§7 / 0082), then the correction as a `user`
+> message.
 >
-> Every result consumes the same `max_attempts` budget.
+> **A pair**, a record with an `assistant` field and a `user` field, each message content. The loop appends
+> the `assistant` content as the `assistant` message, in place of the attempt's output, then the `user`
+> content as the `user` message. The `assistant` content MUST NOT be empty (§3). An empty one fails the call
+> with `provider_invalid_request`, and no further request is sent.
+>
+> **No re-ask**, a distinguished result meaning "retry without a pair", expressed in the language's idiom,
+> for example a null return. The loop appends nothing, and the next attempt resends the working transcript
+> as it stands. An implementation MUST document how its builders express it.
 
 The working transcript accumulates the pairs as appended. Attempt *k*'s request is the caller's messages
 followed by every pair appended before it, in order, whatever each pair's `assistant` content was.
@@ -176,13 +185,15 @@ New text after the two adaptive-extension bullets:
 >   schedule is shorter than the number of output retries, the last entry carries forward. With no
 >   `per_attempt_override`, or an empty one, every output retry uses the base config. Attempt 0 uses the base
 >   config.
-> - **A transient retry resends the previous attempt's request:** the same merged configuration and the same
->   working transcript. It takes no schedule entry and appends nothing.
-> - **Only a transient retry waits.** Before a transient retry the loop waits `backoff(attempt_index)`, where
->   `attempt_index` is the index of the attempt that failed, as §6.1 defines it. An output retry is sent without
->   consulting `backoff`, since the provider answered.
-> - **`on_retry` fires before every retry,** output and transient, after the failure is classified and before
->   any wait.
+> - **A transient retry MUST resend the previous attempt's request:** the same merged configuration and
+>   the same working transcript. It takes no schedule entry and appends nothing.
+> - **Only a transient retry waits.** Before a transient retry the loop waits `backoff(attempt_index)`,
+>   where `attempt_index` is the index of the attempt that failed, as §6.1 defines it. An output retry
+>   MUST be sent without consulting `backoff`, since the provider answered.
+> - **`on_retry` MUST fire before every retry that is sent,** output and transient, with the failed
+>   attempt's exception and `attempt_index` (§6.1). It fires after the failure is classified and, for an
+>   output retry, after the builder returns, and before any wait. It does not fire when no further request
+>   is sent, as when the builder returns an empty pair or raises.
 
 `per_attempt_override`'s bullet changes to match. "Retry *i* (attempt *i+1*) uses the base config with the
 *i*-th override" becomes "the *j*-th output retry uses the *j*-th override", with a pointer to the rules above.
@@ -212,6 +223,35 @@ attempt index 1 and above, `openarmature.llm.retry_reason` takes one of three va
 Attempt 0 carries no `retry_reason`, as today. Proposal 0131 defines the attribute in observability §5.5 and
 carries the same values in the call's attempt summary.
 
+### llm-provider §7.1: when the builder or the hook raises, and before the next request
+
+The `reask` bullet gains a sentence after the rule on when the builder is invoked:
+
+> An exception the builder raises MUST propagate unchanged and end the call, and no further request is sent.
+
+*Per-attempt span emission* gains a last sentence:
+
+> A failure raised after the last sent attempt and before another request, such as an empty pair or an
+> exception from the builder, has no span of its own: the last sent attempt's span MUST keep the category of
+> that attempt's own failure.
+
+### Sentences that follow
+
+Passages of §5, §7 and §7.1 change to match the rules above:
+
+- The opening list of §7.1 says a failure the classifier allows waits `backoff` and is retried. It now says
+  a transient retry waits first and an output retry does not.
+- *Adaptive extensions* names three optional fields, not two.
+- The sentence on how the extensions compose says an output retry takes its schedule entry and appends what
+  the builder returned, and that a rejection by `accept` is followed by an output retry too.
+- The `reask` bullet says a failure with no builder raises on first occurrence with the default classifier,
+  and that Anthropic combines consecutive `user` turns, as `docs/compatibility.md` records.
+- *Common mistakes* says a classifier that allows `structured_output_invalid` retries with nothing appended.
+  It said the classifier replays the identical request, which a schedule now changes. Its SHOULD on widening
+  the classifier excepts that use, which is how a caller gets a plain retry for a reply with no text.
+- §7's `structured_output_invalid` says the `reask` builder decides what the retry adds, where it said the
+  retry sends a correction. §5's bullet on when `complete()` raises it names a rejection by the hook.
+
 ### What does not change
 
 The classifier's signature and default, the shared `max_attempts` budget, cancellation propagation, the
@@ -220,7 +260,7 @@ sent (0126), and the rule that the builder is invoked only when a further attemp
 
 ## Conformance test impact
 
-Fixtures are written at acceptance. Numbers are assigned then.
+Fixtures 119 to 122 are new, and 061 and 066 change.
 
 **Changed:**
 
@@ -229,41 +269,72 @@ Fixtures are written at acceptance. Numbers are assigned then.
   schedule over output retries, driven by schema-invalid content and a classifier that allows
   `structured_output_invalid` (temperatures 0.3 and 0.6, `retry_reason: structured_output_invalid`); and
   transient retries resending the previous request (temperature 0.0 throughout, `retry_reason: transient`).
-- **llm-provider 066** (transient retry interleaved with a re-ask) gains a schedule, so it asserts that the
-  transient retry after a re-ask resends that re-ask's temperature as well as its transcript.
+  Both cases assert `backoff_calls` and `on_retry_calls`.
+- **llm-provider 066** (transient retry interleaved with a re-ask) gains a two-entry schedule, so it asserts
+  that the transient retry after a re-ask resends that re-ask's temperature as well as its transcript, where
+  an implementation that indexes the schedule by retry number sends the second entry. It also asserts
+  `backoff_calls: [1]`.
 
 **Re-checked, expected unchanged:** 056 to 058, 062 to 065, and 101. Their retries are either all transient
 with no schedule, or all re-asks, which keep today's behavior.
 
 **New:**
 
-- the `accept` hook rejects attempt 0 and accepts attempt 1; the re-ask's correction carries the hook's
-  description through the template's `{error_message}`;
-- the `accept` hook rejects every attempt; the call raises `structured_output_invalid` with the hook's
-  description as `error_message`, and the error carries the response's `output_content`, `finish_reason` and
-  `usage`;
-- `accept` with no `reask` builder and the default classifier; a rejection raises on attempt 0;
-- `accept` on a call without a `response_schema` raises `provider_invalid_request` before sending;
-- the builder returns a pair; the appended `assistant` message is the builder's content, not the output;
-- one call meets a cut-off and a failed check: the stand-in returns no re-ask on `"length"` and a correction on
-  `"stop"`; `appended_messages` and `retry_reason` are asserted per attempt;
-- a pair with empty `assistant` content fails with `provider_invalid_request`, and no further request is sent;
-- re-asks and output retries don't consult `backoff`, and a transient retry does, with the failed attempt's
-  index.
+- **119** (`call-level-retry-accept-hook`): the `accept` hook rejects attempt 0 and accepts attempt 1, and the
+  re-ask's correction carries the hook's description through the template's `{error_message}`; the hook
+  rejects both attempts with different descriptions, and the call raises `structured_output_invalid` with the
+  last description as `error_message` and the last response's `output_content`, `finish_reason` and `usage`;
+  `accept` with no `reask` builder and the default classifier raises on attempt 0; `accept` on a call without
+  a `response_schema` raises `provider_invalid_request` before sending; content that fails the schema is
+  never passed to the hook, so the error reports the schema violation; a tool-call reply is never passed to
+  the hook and is returned; an empty description rejects; and an exception from the hook propagates
+  unchanged, with one request sent and neither `on_retry` nor `backoff` called.
+- **120** (`call-level-reask-builder-results`): the builder returns a pair after each of two failures, and
+  attempt 2 carries the first pair forward and appends the second, with no failed output in any request; one
+  call meets a cut-off and a failed check, with the stand-in returning no re-ask on `"length"` and a
+  correction on `"stop"`, and `appended_messages` and `retry_reason` asserted per attempt; a pair with empty
+  `assistant` content fails with `provider_invalid_request`, no further request is sent, `on_retry` is not
+  called, and attempt 0's span keeps `structured_output_invalid`; and an exception from the builder
+  propagates unchanged, with one request sent, neither `on_retry` nor `backoff` called, and attempt 0's span
+  keeping `structured_output_invalid`.
+- **121** (`call-level-retry-kinds-and-backoff`): the worked example above. Re-asks and output retries don't
+  consult `backoff`, and a transient retry does, with the failed attempt's index. `on_retry` fires before all
+  three retries.
+- **122** (`call-level-retry-reply-with-no-text`): a reply with empty content, under a classifier that allows
+  `structured_output_invalid`, gets a plain retry. The builder is not invoked, the retry takes the first
+  schedule entry, `on_retry` fires once, and the retry's `retry_reason` is `structured_output_invalid`. No case
+  covers a `null` `output_content`: §3 has a mapping use the empty string for a response with no content, so a
+  conforming mapping never produces one.
 
-**Harness, conformance-adapter §5.11:**
+**Harness, conformance-adapter §5.8, §5.11 and §5.12:**
 
 - **`per_attempt_override`.** The directive's description follows §7.1. Entry *j* applies to the *j*-th output
   retry, and a transient retry resends the previous attempt's request. An absent or empty list applies no
   override.
-- **`reask: {template, assistant?, no_reask_when?}`.** `assistant` is a template rendered with the same
-  placeholders; when present, the stand-in returns a pair whose `assistant` content is its rendering.
-  `no_reask_when: {finish_reason: [<reason>, ...]}` makes the stand-in return no re-ask for a failure whose
-  `finish_reason` is listed.
-- **`accept: {reject: {<attempt_index>: <description>}}`.** A stand-in for the caller's hook. It rejects the
-  response of each listed attempt with that description and accepts every other.
+- **`reask: {template, assistant?, no_reask_when?} | {raises: <message>}`.** `assistant` is a template
+  rendered with the same placeholders; when present, the stand-in returns a pair whose `assistant` content is
+  its rendering. `no_reask_when: {finish_reason: [<reason>, ...]}` makes the stand-in return no re-ask for a
+  failure whose `finish_reason` is listed. With `raises`, which takes no other key, the stand-in raises a new
+  error with that message and the category `provider_unavailable` each time it is invoked. The default
+  classifier treats that category as transient, so a loop that passes the exception to its classifier
+  retries.
+- **`accept: {reject: {<attempt_index>: <description>}, raises?: {<attempt_index>: <message>}}`.** A stand-in
+  for the caller's hook. It rejects the response of each attempt listed under `reject` with that description
+  and accepts every other, except that it raises such an error on each attempt listed under `raises`. An
+  attempt can't be listed under both. An adapter rejects a stand-in that breaks either rule with
+  `fixture_schema_invalid`.
 - **`expected.backoff_calls: [<int>, ...]`.** The `attempt_index` values the loop passed to `backoff`, in order.
   The adapter supplies a backoff that records each call and returns zero seconds.
+- **`expected.on_retry_calls: [<int>, ...]`.** The `attempt_index` values the loop passed to `on_retry`, in
+  order. The adapter supplies an `on_retry` that records each call.
+- **`classifier: {transient_categories: [<category>, ...]}`.** A stand-in for a caller's classifier. It allows
+  a retry exactly for a listed category and replaces the default classifier. Fixtures 061 and 122 use it.
+- **§5.12's `error_message`.** A bare key asserting the error's `error_message` exactly, for a rejection by
+  the `accept` hook, whose wording the spec fixes.
+- **§5.8's `raises: {from_stand_in: <reask | accept>}`.** Asserts that the call raised the exception the
+  named stand-in raised, compared by identity, not wrapped in or replaced by another error, and that the
+  stand-in raised exactly once. It can't be combined with `category` or `carries`. §5.8 also says `raises`
+  reads the error the call itself raised, before a one-node harness wraps it. Fixtures 119 and 120 use it.
 
 ## Versioning
 
@@ -277,9 +348,9 @@ MINOR. Three changes are visible to existing callers:
   `transient`. A dashboard keyed on `retry_reason` sees the new value.
 
 The `accept` field, the builder's pair and no-re-ask results, and the harness directives are additive. A builder
-that returns a correction keeps today's behavior exactly. Fixture 061's expectations change, and an
-implementation passing it today fails the rewritten fixture until it applies the schedule to output retries
-only.
+that returns a correction keeps today's behavior exactly. Fixtures 061 and 066 change, and an
+implementation passing them today fails both until it applies the schedule to output retries only and calls
+`backoff` only before transient retries.
 
 ## Alternatives considered
 
@@ -315,6 +386,10 @@ only.
 1. Should a `structured_output_invalid` raised by the `accept` hook say so, for example with a field naming the
    rejection's source, `schema` or `accept`? A builder can tell the two apart only from the description's text.
    Neither the consumer's case nor the observability mappings need it so far.
+2. What does the failure event carry when the `reask` builder or the `accept` hook raises? graph-engine §6's
+   typed failure event carries a §7 error category, which such an exception does not have. When the hook
+   raises, the span of the attempt it was judging is open in the same way: that attempt failed in no other
+   way, so it has no category of its own to keep.
 
 ## Out of scope
 

@@ -4,6 +4,28 @@ All notable changes to the OpenArmature specification are documented in this fil
 
 The format is adapted from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) — subsection labels render as bold paragraphs (rather than H3) to keep the rendered docs-site right-rail TOC focused on releases, and there is no `[Unreleased]` section since the spec tags after every acceptance PR. The spec follows [Semantic Versioning](https://semver.org/).
 
+## [0.124.0] - 2026-12-20
+
+**Added**
+
+- **A caller acceptance check in call-level retry** ([proposal 0130](proposals/0130-llm-provider-call-retry-refinements.md)). llm-provider §7.1 adds `accept`, a third adaptive field on the retry-config. It receives a response whose content validated against `response_schema` and returns `null` to accept it or a description to reject it. A rejection fails the attempt as `structured_output_invalid` with the description as `error_message`, verbatim (§7), so the `reask` builder, the classifier, the budget and the error raised on the last attempt apply as they do to a schema violation. `accept` on a call without a `response_schema` is rejected before sending with `provider_invalid_request`.
+- **The `reask` builder returns one of three results**: a correction, as before; a pair, whose `assistant` content goes back in place of the failed output; or no re-ask, which retries without appending anything. A pair with empty `assistant` content fails the call with `provider_invalid_request`. An exception from the builder or the `accept` hook propagates unchanged, and an empty pair or an exception from the builder leaves the last sent attempt's span with its own category.
+- conformance-adapter §5.11 adds stand-ins for the `accept` hook (`accept: {reject: ...}`) and a caller's classifier (`classifier: {transient_categories: [...]}`), `assistant` and `no_reask_when` on the `reask` stand-in, and `expected.backoff_calls` and `expected.on_retry_calls`, which list the `attempt_index` values passed to `backoff` and `on_retry`. The `reask` and `accept` stand-ins can raise a `provider_unavailable` error (`raises`), and §5.8's `raises` assertion gains `from_stand_in`, which checks that the call raised the stand-in's error unchanged. §5.12 adds a bare `error_message` key for exact equality.
+- Fixtures: llm-provider **119** to **122**.
+
+**Changed**
+
+- **What a retry changes depends on why it was made** (llm-provider §7.1). A retry after a `structured_output_invalid` attempt is an output retry, and every other retry is transient. The override schedule applies to output retries, and entry *j* goes to the *j*-th of them. A transient retry resends the previous attempt's request, the same configuration and transcript, and is the only kind that calls `backoff`, with the failed attempt's index. `on_retry` fires before every retry that is sent, after the builder returns.
+- **`retry_reason` comes from the prior attempt's failure.** It is `transient`, `reask` for an output retry that appended a pair, or the new `structured_output_invalid` for an output retry that appended nothing. A classifier-allowed `structured_output_invalid` retry was labeled `transient`.
+- **A reply with no text is not re-asked.** The rule for an empty `output_content` now covers a `null` one too.
+- §7.1 no longer says Anthropic rejects consecutive same-role turns. Anthropic combines them, and the re-ask sends the failed output as an `assistant` turn because the correction answers it.
+- Fixture 061 is rewritten as two cases: the schedule over output retries, and transient retries that resend at the base temperature. Fixture 066 gains a schedule and checks that its transient retry resends the re-ask's temperature. Both assert `backoff_calls`.
+
+**Notes**
+
+- **MINOR.** Three changes are visible to existing callers. A caller that set `per_attempt_override` and also retries transient errors sees a transient retry resend the previous request, and a later output retry take the first entry. A re-ask, and any output retry, no longer waits out the backoff. A classifier-allowed `structured_output_invalid` retry is labeled `structured_output_invalid`. An implementation that passes fixtures 061 and 066 today fails both until it applies the schedule to output retries only and calls `backoff` only before transient retries. llm-provider and conformance-adapter `Latest` move to 0.124.0.
+- Anthropic's Messages reference and API release notes were checked on 2026-12-20: consecutive `user` or `assistant` turns are combined into one turn, a change dated 2024-10-08. `docs/compatibility.md` records it. Two questions stay open in `docs/open-questions.md`: whether a rejection by the `accept` hook should say so on the error, and what the failure event carries when the builder or the hook raises, along with the span of the attempt a raising hook was judging.
+
 ## [0.123.0] - 2026-12-20
 
 **Changed**

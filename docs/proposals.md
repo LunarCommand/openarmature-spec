@@ -7,11 +7,11 @@ lifecycle and the proposal template.
 
 | #    | Title                                       | Capability          | Status   | Python          | TypeScript |
 |------|---------------------------------------------|---------------------|----------|-----------------|------------|
-| [0134](proposals/0134-llm-provider-openai-cache-breakpoint-lifetime.md) | OpenAI cache breakpoints carry no lifetime | llm-provider | Accepted | Pending         | —          |
+| [0134](proposals/0134-llm-provider-openai-cache-breakpoint-lifetime.md) | OpenAI cache breakpoints carry no lifetime | llm-provider | Accepted | Shipped (0.19.0)| —          |
 | [0133](proposals/0133-llm-provider-anthropic-gemini-request-mapping.md) | Anthropic and Gemini requests: managed keys, parallel tool calls and tool errors | llm-provider | Draft | —               | —          |
 | [0132](proposals/0132-observability-provider-span-exception-text.md) | Provider-span exception text under the payload flag | observability | Draft | —               | —          |
 | [0131](proposals/0131-observability-retry-attempts.md) | A retried call's attempts on the record | observability | Draft | —               | —          |
-| [0130](proposals/0130-llm-provider-call-retry-refinements.md) | Call-level retry refinements: an accept hook, re-ask results and retry reasons | llm-provider | Draft | —               | —          |
+| [0130](proposals/0130-llm-provider-call-retry-refinements.md) | Call-level retry refinements: an accept hook, re-ask results and retry reasons | llm-provider | Accepted | Pending         | —          |
 | [0129](proposals/0129-llm-provider-prompt-caching.md) | Prompt caching across providers | llm-provider | Accepted | Partial (0.19.0)| —          |
 | [0128](proposals/0128-llm-provider-anthropic-gemini-streaming.md) | Streaming wire mappings for Anthropic and Gemini | llm-provider | Accepted | Partial (0.18.0)| —          |
 | [0127](proposals/0127-assertion-matching-rules.md) | Matching rules and definitions for the assertion directives | conformance-adapter | Accepted | Partial (0.18.0)| —          |

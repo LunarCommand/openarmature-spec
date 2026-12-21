@@ -1,0 +1,308 @@
+# §7.1 Call-level retry: the reask builder's three results (proposal 0130).
+# A correction appends the attempt's output and the correction. A pair
+# appends the builder's own assistant content in place of the output, then
+# its user content. No re-ask appends nothing, and the next attempt resends
+# the working transcript as it stands. Every result consumes the same
+# max_attempts budget. A pair whose assistant content is empty fails the call
+# with provider_invalid_request, and no further request is sent. An
+# exception the builder raises propagates unchanged and ends the call.
+#
+# The `reask` stand-in returns a pair when it carries `assistant`, no re-ask
+# for a failure whose finish_reason is listed in `no_reask_when`, and raises a
+# provider_unavailable error when it carries `raises`. The default classifier
+# treats that category as transient, so a loop that passes the builder's
+# exception to its classifier retries and fails case 4.
+#
+# `call.retry.reask`, `expected.wire_requests`, `expected.backoff_calls`,
+# `expected.on_retry_calls` and `expected.llm_spans`: conformance-adapter
+# §5.11. `raises` and its `from_stand_in`: §5.8.
+
+cases:
+  - name: pair_replaces_the_echoed_output
+    description: |
+      The builder returns a pair after each failure. Attempt 1 appends the
+      pair's assistant content, not attempt 0's output, then its user content.
+      Attempt 2 carries that pair forward and appends a second one, so neither
+      failed output appears in any request.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 3
+        reask:
+          template: "Return only the JSON object."
+          assistant: "[previous reply omitted]"
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-120-a
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Di"}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+        - status: 200
+          body:
+            id: cc-120-h
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Di","age":"thirty-five"}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 28, completion_tokens: 12, total_tokens: 40}
+        - status: 200
+          body:
+            id: cc-120-b
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Di","age":35}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 36, completion_tokens: 9, total_tokens: 45}
+    expected:
+      response:
+        message: {role: assistant, content: '{"name":"Di","age":35}', tool_calls: null}
+        finish_reason: stop
+        parsed: {name: "Di", age: 35}
+      wire_requests:
+        - appended_messages: []
+        - appended_messages:
+            - {role: assistant, content: "[previous reply omitted]"}
+            - {role: user, content: "Return only the JSON object."}
+        - appended_messages:
+            - {role: assistant, content: "[previous reply omitted]"}
+            - {role: user, content: "Return only the JSON object."}
+            - {role: assistant, content: "[previous reply omitted]"}
+            - {role: user, content: "Return only the JSON object."}
+      backoff_calls: []
+      on_retry_calls: [0, 1]
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
+        - attempt_index: 1
+          attributes:
+            "openarmature.llm.attempt_index": 1
+            "openarmature.llm.retry_reason": reask
+          error_category: structured_output_invalid
+        - attempt_index: 2
+          attributes:
+            "openarmature.llm.attempt_index": 2
+            "openarmature.llm.retry_reason": reask
+          error_category: null
+
+  - name: cutoff_plain_retry_then_correction
+    description: |
+      Attempt 0 is cut off at max_tokens mid-repetition (finish_reason
+      length), so the stand-in returns no re-ask: attempt 1 resends the
+      caller's messages with nothing appended. Attempt 1 finishes but lacks
+      "age", so the stand-in returns a correction: attempt 2 appends attempt
+      1's output and the correction. backoff is never called.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 3
+        reask:
+          template: "Fix {output_content}"
+          no_reask_when: {finish_reason: [length]}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-120-c
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Ed","name":"Ed","name":"Ed","na'}
+                finish_reason: length
+            usage: {prompt_tokens: 20, completion_tokens: 16, total_tokens: 36}
+        - status: 200
+          body:
+            id: cc-120-d
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Ed"}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+        - status: 200
+          body:
+            id: cc-120-e
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Ed","age":33}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 30, completion_tokens: 9, total_tokens: 39}
+    expected:
+      response:
+        message: {role: assistant, content: '{"name":"Ed","age":33}', tool_calls: null}
+        finish_reason: stop
+        parsed: {name: "Ed", age: 33}
+      wire_requests:
+        - appended_messages: []
+        - appended_messages: []
+        - appended_messages:
+            - {role: assistant, content: '{"name":"Ed"}'}
+            - {role: user, content: 'Fix {"name":"Ed"}'}
+      backoff_calls: []
+      on_retry_calls: [0, 1]
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
+        - attempt_index: 1
+          attributes:
+            "openarmature.llm.attempt_index": 1
+            "openarmature.llm.retry_reason": structured_output_invalid
+          error_category: structured_output_invalid
+        - attempt_index: 2
+          attributes:
+            "openarmature.llm.attempt_index": 2
+            "openarmature.llm.retry_reason": reask
+          error_category: null
+
+  - name: empty_pair_assistant_fails_the_call
+    description: |
+      The builder returns a pair whose assistant content is empty. The call
+      raises provider_invalid_request after attempt 0, and the second mock
+      response is never consumed. on_retry is not called, since no further
+      request is sent, and attempt 0's span keeps its own category.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 2
+        backoff: {type: deterministic, seconds: 0}
+        reask:
+          template: "Fix it."
+          assistant: ""
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-120-f
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Fay"}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+        # Never consumed: the empty pair fails the call before a second request.
+        - status: 200
+          body:
+            id: cc-120-g
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Fay","age":29}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 28, completion_tokens: 9, total_tokens: 37}
+    expected_wire_request_count: 1
+    expected:
+      raises:
+        category: provider_invalid_request
+      wire_requests:
+        - appended_messages: []
+      on_retry_calls: []
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
+
+  - name: builder_exception_propagates
+    description: |
+      Attempt 0 lacks "age", and the builder raises a provider_unavailable
+      error instead of returning. The call raises that error unchanged, and the
+      second mock response is never consumed. Neither on_retry nor backoff is
+      called, since no further request is sent, and attempt 0's span keeps its
+      own category, not the error's.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 3
+        reask:
+          raises: "reask builder failed"
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-120-j
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Gus"}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+        # Never consumed: the builder's exception ends the call after attempt 0.
+        - status: 200
+          body:
+            id: cc-120-k
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Gus","age":51}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 28, completion_tokens: 9, total_tokens: 37}
+    expected_wire_request_count: 1
+    expected:
+      raises:
+        from_stand_in: reask
+      wire_requests:
+        - appended_messages: []
+      on_retry_calls: []
+      backoff_calls: []
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid

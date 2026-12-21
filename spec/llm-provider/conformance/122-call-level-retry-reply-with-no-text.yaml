@@ -1,0 +1,81 @@
+# §7.1 Call-level retry: a reply with no text is not re-asked (proposal 0130).
+# Attempt 0 is cut off with empty content (finish_reason length, §3 *An
+# empty response*), so its structured_output_invalid has output_content "".
+# The reask builder is not invoked. A classifier that allows
+# structured_output_invalid makes the failure retryable, so attempt 1 is an
+# output retry that appends nothing: it takes the schedule's first entry,
+# does not call backoff, and carries retry_reason structured_output_invalid.
+#
+# `call.retry.reask`, `classifier`, `per_attempt_override`,
+# `expected.wire_requests`, `expected.backoff_calls` and `expected.llm_spans`:
+# conformance-adapter §5.11.
+
+mock_provider:
+  responses:
+    - status: 200
+      body:
+        id: cc-122-a
+        object: chat.completion
+        model: gpt-test
+        choices:
+          - index: 0
+            message: {role: assistant, content: ''}
+            finish_reason: length
+        usage: {prompt_tokens: 12, completion_tokens: 40, total_tokens: 52}
+    - status: 200
+      body:
+        id: cc-122-b
+        object: chat.completion
+        model: gpt-test
+        choices:
+          - index: 0
+            message: {role: assistant, content: '{"name":"Gus","age":61}'}
+            finish_reason: stop
+        usage: {prompt_tokens: 12, completion_tokens: 9, total_tokens: 21}
+
+call:
+  operation: complete
+  messages:
+    - {role: user, content: "Generate a person record."}
+  config: {temperature: 0.0}
+  response_schema:
+    type: object
+    properties:
+      name: {type: string}
+      age: {type: integer}
+    required: [name, age]
+    additionalProperties: false
+  retry:
+    max_attempts: 2
+    classifier: {transient_categories: [structured_output_invalid]}
+    per_attempt_override:
+      - {temperature: 0.3}
+    reask:
+      template: "Fix {output_content}"
+
+expected:
+  response:
+    message: {role: assistant, content: '{"name":"Gus","age":61}', tool_calls: null}
+    finish_reason: stop
+    parsed: {name: "Gus", age: 61}
+  wire_requests:
+    - sampling: {temperature: 0.0}
+      appended_messages: []
+    - sampling: {temperature: 0.3}
+      appended_messages: []
+  backoff_calls: []
+  on_retry_calls: [0]
+  llm_spans:
+    - attempt_index: 0
+      attributes:
+        "openarmature.llm.attempt_index": 0
+      attributes_absent: ["openarmature.llm.retry_reason"]
+      error_category: structured_output_invalid
+    - attempt_index: 1
+      attributes:
+        "openarmature.llm.attempt_index": 1
+        "openarmature.llm.retry_reason": structured_output_invalid
+      error_category: null
+  invariants:
+    reask_builder_not_invoked: true
+    n_attempts_emit_n_llm_spans: true

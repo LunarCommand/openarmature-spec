@@ -1,0 +1,113 @@
+# §7.1 Call-level retry: what each kind of retry changes (proposal 0130).
+# This is §7.1's worked example. The base config is temperature 0, the
+# schedule is [0.3, 0.6] and the reask builder returns a correction.
+#
+# Attempt 0 returns 503: a transient retry. The loop calls backoff(0), and
+# attempt 1 resends attempt 0's request (temperature 0, the caller's
+# messages). Attempt 1's content fails validation: output retry 0. No
+# backoff, and attempt 2 takes the schedule's first entry (temperature 0.3)
+# and appends a pair. Attempt 2 returns 503: a transient retry. The loop
+# calls backoff(2), and attempt 3 resends attempt 2's request, temperature
+# 0.3 and the same transcript. Attempt 3 succeeds.
+#
+# `call.retry.reask`, `per_attempt_override`, `expected.wire_requests`,
+# `expected.backoff_calls` and `expected.llm_spans`: conformance-adapter §5.11.
+
+mock_provider:
+  responses:
+    - status: 503
+      body:
+        error:
+          type: "service_unavailable"
+          message: "down 0"
+    - status: 200
+      body:
+        id: cc-121-b
+        object: chat.completion
+        model: gpt-test
+        choices:
+          - index: 0
+            message: {role: assistant, content: '{"name":"Flo"}'}
+            finish_reason: stop
+        usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+    - status: 503
+      body:
+        error:
+          type: "service_unavailable"
+          message: "down 2"
+    - status: 200
+      body:
+        id: cc-121-d
+        object: chat.completion
+        model: gpt-test
+        choices:
+          - index: 0
+            message: {role: assistant, content: '{"name":"Flo","age":27}'}
+            finish_reason: stop
+        usage: {prompt_tokens: 30, completion_tokens: 9, total_tokens: 39}
+
+call:
+  operation: complete
+  messages:
+    - {role: user, content: "Generate a person record."}
+  config: {temperature: 0.0}
+  response_schema:
+    type: object
+    properties:
+      name: {type: string}
+      age: {type: integer}
+    required: [name, age]
+    additionalProperties: false
+  retry:
+    max_attempts: 4
+    per_attempt_override:
+      - {temperature: 0.3}
+      - {temperature: 0.6}
+    reask:
+      template: "Fix {output_content}"
+
+expected:
+  response:
+    message: {role: assistant, content: '{"name":"Flo","age":27}', tool_calls: null}
+    finish_reason: stop
+    parsed: {name: "Flo", age: 27}
+  wire_requests:
+    - sampling: {temperature: 0.0}
+      appended_messages: []
+    - sampling: {temperature: 0.0}
+      appended_messages: []
+    - sampling: {temperature: 0.3}
+      appended_messages:
+        - {role: assistant, content: '{"name":"Flo"}'}
+        - {role: user, content: 'Fix {"name":"Flo"}'}
+    - sampling: {temperature: 0.3}
+      appended_messages:
+        - {role: assistant, content: '{"name":"Flo"}'}
+        - {role: user, content: 'Fix {"name":"Flo"}'}
+  backoff_calls: [0, 2]
+  on_retry_calls: [0, 1, 2]
+  llm_spans:
+    - attempt_index: 0
+      attributes:
+        "openarmature.llm.attempt_index": 0
+      attributes_absent: ["openarmature.llm.retry_reason"]
+      error_category: provider_unavailable
+    - attempt_index: 1
+      attributes:
+        "openarmature.llm.attempt_index": 1
+        "openarmature.llm.retry_reason": transient
+      error_category: structured_output_invalid
+    - attempt_index: 2
+      attributes:
+        "openarmature.llm.attempt_index": 2
+        "openarmature.llm.retry_reason": reask
+      error_category: provider_unavailable
+    - attempt_index: 3
+      attributes:
+        "openarmature.llm.attempt_index": 3
+        "openarmature.llm.retry_reason": transient
+      error_category: null
+  invariants:
+    caller_config_unmutated: true
+    caller_messages_unmutated: true
+    n_attempts_emit_n_llm_spans: true

@@ -5,9 +5,9 @@ before it produced anything has content `""` and `finish_reason` `"content_filte
 `response_schema` the empty content does not parse, so the call raises `structured_output_invalid` with
 `output_content` `""`.
 
-Such a failure is not re-asked even when `reask` is supplied. The re-ask appends the failed output as an
-`assistant` turn, an empty one is invalid in a request (§3), and the loop has no other turn to append. The
-builder is not invoked, and the error is handled as it would be without `reask`.
+Such a failure is not re-asked even when `reask` is supplied. A correction needs the failed output as an
+`assistant` turn, and an empty one is invalid in a request (§3). The builder is not invoked, and the error is
+handled as it would be without `reask`.
 
 **Spec sections exercised:**
 

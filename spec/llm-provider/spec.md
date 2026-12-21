@@ -439,8 +439,8 @@ supplied, the call additionally performs an in-call retry loop on transient fail
   call time before sending.
 - `retry` — optional. Accepts an instance of the pipeline-utilities §6.1 retry middleware
   configuration record (four-field `max_attempts` / `classifier` / `backoff` / `on_retry` shape),
-  an **llm-provider retry-config** that extends that record with two optional adaptive fields
-  (`per_attempt_override`, `reask`, §7.1), or `null` / absent. Default is `null` / absent: the
+  an **llm-provider retry-config** that extends that record with three optional adaptive fields
+  (`per_attempt_override`, `reask` and `accept`, §7.1), or `null` / absent. Default is `null` / absent: the
   v0.4.0 behavior is preserved verbatim (no in-call retry; transient errors raise to the caller).
   When supplied, the call performs an in-call retry loop per §7.1 *Call-level retry*; the same
   configuration-record instance a caller would pass to pipeline-utilities §6.1's retry middleware
@@ -486,8 +486,8 @@ Operation semantics:
   belongs above this layer — either at the node level via pipeline-utilities §6.1
   `RetryMiddleware`, or at the call level via the optional `retry` parameter (above) per §7.1.
 - When `response_schema` is set and the model produces output that successfully parses as JSON but
-  fails to validate against `response_schema`, OR fails to parse as JSON at all, `complete()`
-  raises `structured_output_invalid` (§7).
+  fails to validate against `response_schema`, OR fails to parse as JSON at all, OR validates and is
+  rejected by the caller's `accept` hook (§7.1), `complete()` raises `structured_output_invalid` (§7).
 - `complete()` MUST validate `tool_choice` against `tools` before sending. The validation rules:
   1. `tool_choice: "required"` requires `tools` non-empty.
   2. `tool_choice: {type: "tool", name: X}` requires `tools` non-empty AND X to be a `Tool.name`
@@ -781,8 +781,9 @@ A provider call (`ready()` or `complete()`) may raise one of the following canon
   known (per the provider's documented capabilities), or by the post-receive error mapping
   when the provider itself rejects the request.
 - `structured_output_invalid` — `complete()` was called with a `response_schema` (§5), and the
-  provider returned content that could not be parsed as JSON OR did not validate against the
-  supplied schema. The error **MUST** expose the requested `response_schema`; the response's message
+  provider returned content that could not be parsed as JSON, did not validate against the
+  supplied schema, or validated and was rejected by the caller's `accept` hook (§7.1).
+  The error **MUST** expose the requested `response_schema`; the response's message
   content as **`output_content`**, verbatim as the mapping produced it (§6 `message.content`, which for an
   OpenAI refusal is the refusal text, §8.1.2); a description of the failure as
   **`error_message`**, defined below; and the response's normalized **`finish_reason`** (§6) and token
@@ -794,9 +795,9 @@ A provider call (`ready()` or `complete()`) may raise one of the following canon
   emitted invalid or schema-violating content, and choose retry policy accordingly (this also
   reconciles §8.2.5's statement that the mapping surfaces the mapped `finish_reason`). Non-transient by default — a model that fails to produce schema-compliant output
   on a given prompt usually fails the same way on a byte-identical retry. Users wanting
-  retry-on-validation-failure semantics SHOULD use the call-level `reask` extension (§7.1), which
-  retries with a caller-authored correction built from this error's `output_content` + failure
-  description rather than replaying the identical request; a pipeline-utilities `RetryMiddleware`
+  retry-on-validation-failure semantics SHOULD use the call-level `reask` extension (§7.1), whose
+  caller-authored builder decides what the retry adds, from this error's `output_content` and failure
+  description; a pipeline-utilities `RetryMiddleware`
   classifier MAY also include `structured_output_invalid` in its transient set, but the category is
   NOT transient by default at the spec level.
   Distinct from `provider_invalid_response` (which covers wire-shape malformation, not content
@@ -837,6 +838,9 @@ A provider call (`ready()` or `complete()`) may raise one of the following canon
 
   Violations **SHOULD** appear in a stable order for a given content and schema. The wording around each
   location and constraint is implementation-defined.
+
+  For a rejection by the `accept` hook (§7.1), `error_message` is the hook's description, verbatim, and the
+  violation rules above do not apply.
 
 Each error MUST expose a `category` identifier (matching the strings above, as an error class, error
 code, or tagged discriminant per the language's idiom). Provider-originated errors SHOULD preserve
@@ -896,8 +900,8 @@ implementation performs an in-call retry loop:
 - If the response raises an exception classified as transient by the `retry` record's
   `classifier` field (default behavior matches pipeline-utilities §6.1's default transient
   classifier — `provider_unavailable`, `provider_rate_limit`, `provider_model_not_loaded`, plus
-  any category marked transient by its carrying spec), wait per `backoff(attempt_index)` and
-  re-attempt.
+  any category marked transient by its carrying spec), re-attempt. A transient retry first waits
+  per `backoff(attempt_index)`, and an output retry does not wait (*Two kinds of retry*, below).
 - If `max_attempts` is exhausted, propagate the final error per the normal `complete()`
   exception path.
 - Exceptions classified as non-transient propagate immediately on first occurrence (no retry).
@@ -913,22 +917,25 @@ because the shared retry config record is framework-agnostic and the per-section
 remains independently coherent.)
 
 **Adaptive extensions (opt-in).** The `retry` parameter (§5) MAY instead be an **llm-provider
-retry-config** that extends the §6.1 four-field record with two optional fields; both default to
+retry-config** that extends the §6.1 four-field record with three optional fields; each defaults to
 absent, and a plain §6.1 record (or `null`) behaves exactly as above. These extensions are
-LLM-completion-specific — they concern sampling and messages — and so live here at the call level,
-not on the framework-agnostic §6.1 middleware.
+LLM-completion-specific, since they concern sampling, messages and structured output, and so live here at
+the call level, not on the framework-agnostic §6.1 middleware.
 
-- **`per_attempt_override` — per-attempt request override.** A declarative *retry* schedule of
-  `RuntimeConfig` (§6) partial-overrides; when supplied, the loop **MUST** apply it. **Attempt 0
-  always uses the caller's base `config` unmodified.** The schedule applies to retries: retry *i*
-  (attempt *i+1*) uses the base config with the *i*-th override shallow-merged on top per key — a field set
-  to a non-`null` value in the override replaces the base's value for that key; a field left `null` or absent
-  inherits the base (per §6's null-skip semantics, `null` means "unset", so an override cannot clear a base
-  field to `null`). Undeclared extras (§6) merge by the same per-key rule. (A general `RuntimeConfig` partial;
-  the canonical case overrides only sampling, e.g. an escalating temperature schedule). When the schedule is shorter than the retry count, the last
-  entry carries forward. The override is applied to an internal per-attempt copy; `complete()` MUST
-  NOT mutate the caller's `config` (§5). `on_retry` stays observe-only — the schedule is the
-  declarative mutation surface (an implementation MUST NOT substitute a mutating retry callback).
+- **`per_attempt_override` — per-attempt request override.** A declarative schedule of `RuntimeConfig`
+  (§6) partial-overrides for output retries (*Two kinds of retry*, below); when supplied, the loop
+  **MUST** apply it. **Attempt 0 always uses the caller's base `config` unmodified.** The *j*-th output
+  retry, counting from 0, uses the base config with the *j*-th override shallow-merged on top per key — a
+  field set to a non-`null` value in the override replaces the base's value for that key; a field left
+  `null` or absent inherits the base (per §6's null-skip semantics, `null` means "unset", so an override
+  cannot clear a base field to `null`). Undeclared extras (§6) merge by the same per-key rule. (A general
+  `RuntimeConfig` partial; the canonical case overrides only sampling, e.g. an escalating temperature
+  schedule). When the schedule is shorter than the number of output retries, the last entry carries
+  forward, and an absent or empty schedule leaves every output retry on the base config. A transient retry
+  MUST NOT take an entry: it resends the previous attempt's request. The override is applied to an internal
+  per-attempt copy; `complete()` MUST NOT mutate the caller's `config` (§5). `on_retry` stays observe-only
+  — the schedule is the declarative mutation surface (an implementation MUST NOT substitute a mutating
+  retry callback).
 
 - **`reask` — structured-output reask (caller-supplied corrective-message builder).** When `reask`
   is supplied, the loop treats `structured_output_invalid` (§7) as retryable **for this call**,
@@ -936,32 +943,96 @@ not on the framework-agnostic §6.1 middleware.
   is a call-level convenience). Reask attempts **MUST** consume the same `max_attempts` budget — there is no
   separate reask budget. On a `structured_output_invalid` attempt, before the next attempt the loop
   invokes the caller's `reask` builder with the raised error's structured-output-failure surface (§7
-  / 0082 — the verbatim invalid `output_content` and the failure description on `error_message`) and
-  appends **two** messages to a working transcript: the model's own raw output for that attempt as an
-  `assistant` message, then the content the builder returns as a `user` message. The working
-  transcript starts as a copy of the caller's `messages` and **MUST accumulate** these pairs across reask
-  retries — so attempt *k*'s request is the caller's messages followed by, for each prior reask
-  attempt in order, that attempt's `assistant` output and its `user` correction. Appending the
-  `assistant` output keeps the sequence role-alternating (Anthropic forbids consecutive same-role
-  messages — §8.2) and gives the model its full self-heal history. The `assistant` message carries the
-  attempt's output as the text the error surfaces on `output_content` (§7 / 0082). The builder **MUST** be
-  invoked only when a further attempt remains — not on the terminal attempt once `max_attempts` is
-  exhausted. A **transient** retry interleaved in a reask-enabled loop **MUST NOT** append a reask pair; it re-sends
-  the working transcript accumulated so far (its span's `retry_reason` is `transient`). `complete()` MUST
-  NOT mutate the caller's `messages` (§5) — the working transcript is an internal copy. The implementation MUST NOT
-  author or inject corrective prompt text of its own: the `assistant` message is the model's verbatim
-  output and the `user` message is exactly what the caller's builder returns (charter §3.1 principle
-  7, *No built-in prompts* — the caller owns every word OA adds beyond the model's own output; the
-  framework provides only the retry loop and the typed error surface). Absent a `reask` builder,
-  `structured_output_invalid` is non-transient and raises
-  on first occurrence (§7), unchanged. A `structured_output_invalid` failure whose `output_content` is
-  empty, from an empty response (§3), MUST NOT be re-asked even when `reask` is supplied: the re-ask appends
-  the failed output as an `assistant` turn, an empty one is invalid in a request (§3), and the loop has no
-  other turn to append. The builder MUST NOT be invoked, and the error is handled as it would be without
-  `reask`.
+  / 0082 — the verbatim invalid `output_content` and the failure description on `error_message`). The
+  builder returns one of three results, and every result consumes the same `max_attempts` budget:
 
-The two extensions compose: with both set, a `structured_output_invalid` retry both applies the next
-override (e.g. a higher temperature) and appends the caller's corrective message.
+  **A correction**, which is message content. The loop appends the attempt's output as an `assistant`
+  message, the text the error surfaces on `output_content` (§7 / 0082), then the correction as a `user`
+  message.
+
+  **A pair**, a record with an `assistant` field and a `user` field, each message content. The loop
+  appends the `assistant` content as the `assistant` message, in place of the attempt's output, then the
+  `user` content as the `user` message. The `assistant` content MUST NOT be empty (§3). An empty one fails
+  the call with `provider_invalid_request`, and no further request is sent.
+
+  **No re-ask**, a distinguished result meaning "retry without a pair", expressed in the language's
+  idiom, for example a null return. The loop appends nothing, and the next attempt resends the working
+  transcript as it stands. An implementation MUST document how its builders express it.
+
+  The working transcript starts as a copy of the caller's `messages` and **MUST accumulate** the pairs as
+  appended, so attempt *k*'s request is the caller's messages followed by every pair appended before it,
+  in order, whatever each pair's `assistant` content was. The correction answers the model's output, so
+  the output goes first, as the model's own turn. Without that turn the correction would follow the
+  caller's last `user` message, and Anthropic combines two consecutive `user` turns into one, as
+  `docs/compatibility.md` records. The builder **MUST** be invoked only when a further attempt remains —
+  not on the terminal attempt once `max_attempts` is exhausted. An exception the builder raises MUST
+  propagate unchanged and end the call, and no further request is sent. A **transient** retry interleaved
+  in a reask-enabled loop **MUST NOT** append a reask pair; it re-sends the working transcript accumulated
+  so far (its span's `retry_reason` is `transient`). `complete()` MUST NOT mutate the caller's `messages`
+  (§5) — the working transcript is an internal copy. The implementation MUST NOT author or inject
+  corrective prompt text of its own: the `assistant` message is the model's verbatim output or the
+  builder's `assistant` content, and the `user` message is exactly the content the builder returned
+  (charter §3.1 principle 7, *No built-in prompts* — the caller owns every word OA adds beyond the
+  model's own output; the framework provides only the retry loop and the typed error surface). Absent a
+  `reask` builder and with the default classifier, `structured_output_invalid` is non-transient and
+  raises on first occurrence (§7). A `structured_output_invalid` failure whose reply has no text, an
+  `output_content` that is empty or null, MUST NOT be re-asked even when `reask` is supplied. The builder
+  MUST NOT be invoked, and the error is handled as it would be without `reask`: a correction needs the
+  output as an `assistant` turn, and an empty one is invalid in a request (§3). A caller who wants a
+  plain retry for such a reply allows `structured_output_invalid` in a `classifier`.
+
+- **`accept`: a caller acceptance check.** An optional function that receives a `Response` (§6) and
+  returns either `null`, accepting the response, or a string describing what failed, rejecting it. Any
+  string rejects, the empty string included. It applies only to a call with a `response_schema`:
+  supplied on a call without one, the call MUST raise `provider_invalid_request` before sending. The loop
+  MUST invoke it on each attempt whose content validated against `response_schema`, with `parsed`
+  populated, and on no other attempt. A response that skipped validation, such as one whose
+  `finish_reason` is `"tool_calls"` (§6), is not passed to it.
+
+  When the hook returns a string, the attempt MUST fail as `structured_output_invalid` (§7), as it would
+  for a schema violation. `output_content`, `finish_reason` and `usage` are the response's, and
+  `error_message` is the hook's description, verbatim. From there the failure is handled like any other
+  `structured_output_invalid`: the `reask` builder, the classifier, the budget, the override schedule
+  and the error raised on the last attempt all apply unchanged. With no `reask` builder and the default
+  classifier, a rejection raises on first occurrence.
+
+  An exception the hook raises MUST propagate unchanged and end the call, and no further request is
+  sent. The hook MUST NOT mutate the response. The implementation MUST NOT add text to the description
+  (charter §3.1 principle 7).
+
+The extensions compose. With a schedule and a builder, an output retry takes its schedule entry (e.g. a
+higher temperature) and appends what the builder returned. A rejection by `accept` fails the attempt as a
+schema violation does, so the retry after it is an output retry too.
+
+**Two kinds of retry.** A retry is an **output retry** when the attempt before it failed with
+`structured_output_invalid`, whether the schema or the `accept` hook rejected the content, and whether or
+not a pair was appended. Every other retry is a **transient retry**, whatever made the failure retryable:
+the default classifier or a caller's.
+
+- **The override schedule applies to output retries.** The *j*-th output retry, counting from 0, uses the
+  base config with the *j*-th entry of `per_attempt_override` merged on top, by the per-key rule above.
+  When the schedule is shorter than the number of output retries, the last entry carries forward. With no
+  `per_attempt_override`, or an empty one, every output retry uses the base config. Attempt 0 uses the
+  base config.
+- **A transient retry MUST resend the previous attempt's request:** the same merged configuration and
+  the same working transcript. It takes no schedule entry and appends nothing.
+- **Only a transient retry waits.** Before a transient retry the loop waits `backoff(attempt_index)`,
+  where `attempt_index` is the index of the attempt that failed, as §6.1 defines it. An output retry
+  MUST be sent without consulting `backoff`, since the provider answered.
+- **`on_retry` MUST fire before every retry that is sent,** output and transient, with the failed
+  attempt's exception and `attempt_index` (§6.1). It fires after the failure is classified and, for an
+  output retry, after the builder returns, and before any wait. It does not fire when no further request
+  is sent, as when the builder returns an empty pair or raises.
+
+For example, with the base config at temperature 0, a schedule of `[0.3, 0.6]` and a `reask` builder that
+returns a correction:
+
+| Attempt | Outcome | Next retry | The next attempt sends |
+|---|---|---|---|
+| 0 | 503 | transient: waits `backoff(0)` | temperature 0, the caller's messages |
+| 1 | content fails validation | output retry 0: no wait | temperature 0.3, the caller's messages and a pair |
+| 2 | 503 | transient: waits `backoff(2)` | attempt 2's request again: temperature 0.3, the same transcript |
+| 3 | success | | |
 
 **Transient classification.** The default `classifier` field's behavior matches the §6.1
 *Default transient classifier* text — the same categories §6.1 enumerates as transient trigger
@@ -975,7 +1046,8 @@ inspect `state` at the call level consult the implementation's documentation for
 value's shape).
 
 **Backoff behavior.** The `backoff` field's `(attempt_index) -> seconds` contract from §6.1
-applies unchanged at the call-level retry. The §6.1 default (exponential with full jitter,
+applies to transient retries, with `attempt_index` the index of the attempt that failed. An output retry
+MUST NOT consult `backoff` (*Two kinds of retry*). The §6.1 default (exponential with full jitter,
 base 1s, cap 30s) applies when the caller doesn't override; implementations MAY ship additional
 named backoff strategies per §6.1's MAY clause.
 
@@ -990,12 +1062,18 @@ calling node's span. Each attempt's span describes the request that attempt sent
 event describes the request of the attempt whose outcome it reports (graph-engine §6). The per-attempt
 span carries the `openarmature.llm.attempt_index`
 attribute (per observability §5.5), and on retry attempts (attempt index ≥ 1) an
-`openarmature.llm.retry_reason` attribute recording why **this attempt was scheduled** — the class of
-the *immediately prior* attempt's failure, `transient` (a transient-classified failure) or `reask` (a
-`structured_output_invalid` reask), not this attempt's own outcome; attempt 0 carries
-no `retry_reason`. (§7.1 introduces the attribute; its detailed observability §5.5 / Langfuse
+`openarmature.llm.retry_reason` attribute recording why **this attempt was scheduled**, from the
+*immediately prior* attempt's failure, not this attempt's own outcome. It takes one of three values:
+`transient` for a transient retry; `reask` for an output retry that appended a pair, because the builder
+returned a correction or a pair; and `structured_output_invalid` for an output retry that appended nothing,
+because the builder returned no re-ask, or no builder was supplied and a classifier allowed the failure, or
+the reply had no text and a classifier allowed it. Attempt 0 carries no `retry_reason`.
+(§7.1 introduces the attribute; its detailed observability §5.5 / Langfuse
 rendering is a follow-on.) The final-error category lands on the LAST attempt's span;
-earlier failed-then-retried attempts carry their own per-span error categories.
+earlier failed-then-retried attempts carry their own per-span error categories. A failure raised after
+the last sent attempt and before another request, such as an empty pair or an exception from the
+builder, has no span of its own: the last sent attempt's span MUST keep the category of that attempt's
+own failure.
 
 **Two-level retry lane separation.** Retry primitives operate at two semantic levels in OA:
 
@@ -1021,10 +1099,12 @@ node → per-call budgets reset for each fresh per-node attempt.
   excludes non-transient categories for a reason. Supplying a custom `classifier` that retries
   on `provider_invalid_request` or `structured_output_invalid` (for example) masks bugs rather
   than working around transient infrastructure issues. Custom classifiers SHOULD widen the
-  default only for categories that are genuinely transient but not yet enumerated by §6.1. For
+  default only for categories that are genuinely transient but not yet enumerated by §6.1, with one
+  exception: allowing `structured_output_invalid` is how a caller gets a plain retry for a reply with no
+  text, which `reask` does not re-ask (above). For
   `structured_output_invalid` specifically, prefer the opt-in `reask` extension above (which
-  retries with a caller-authored correction) over a classifier that blindly replays the
-  identical request.
+  retries with a caller-authored correction) over a classifier that retries with nothing
+  appended.
 
 ## 8. Wire-format mappings
 
@@ -2501,3 +2581,4 @@ Not covered by this specification; deferred to follow-on capabilities or proposa
 - §8.2.6 and §8.3.6 add Anthropic and Gemini streaming: each mapping rebuilds its vendor's atomic response from the stream (Anthropic's typed server-sent events; Gemini's `streamGenerateContent?alt=sse` chunks, with the last `usageMetadata` taken whole) and maps it by its existing response mapping, and §5's provider-support sentence names all three mappings. §3 allows an empty-string response content for a `"content_filter"`, `"length"` or `"error"` finish reason, in a `Response` only. §3.1.1 and §3.1.4 allow an empty text or thinking block when it carries a `signature`, which is kept and sent back; §3.1.7 drops an empty block whose foreign signature is stripped, and rejects a message the strip leaves empty with `provider_invalid_request`; the §8.1.1 and §8.2.1 request rows apply that drop to an empty signed block from another provider's history. §8.2.1 makes the body `stream` field always managed, sending `stream: true` for a `stream`-set call, and §8.3.1 notes that Gemini has no body `stream` field. §8.2.2 and §8.3.2 leave a block or part of a type the mapping does not model out of the message and keep it in `raw`, and drop an empty unsigned text block or part; §8.2.2's `pause_turn` row allows passing the response back only when its content held no unmodeled entries. §8.3.2 adds a blocked prompt (`promptFeedback.blockReason`, no candidates) as an empty `"content_filter"` response, and maps a signed thought part to a signed `ThinkingBlock`, which §8.3.1.1 sends back. §6 emits no token event for an empty delta; its *Tool calls* bullet raises `provider_invalid_response` for unparseable streamed arguments outside `finish_reason: "error"`, and its `finish_reason: "error"` description says an in-stream error event raises its §7 category rather than returning an `"error"` response; §3.1.5's strip raises no error unless it leaves the message empty (§3.1.7). §6 also gives its structural identity an exception for Gemini signed parts, and reads usage from each mapping's terminal usage. §8.3.3 gains a precedence: a 400 or 403 error that matches the content-part row maps to `provider_unsupported_content_block`, then the code and status rows decide, with `provider_unavailable` as the fallback. §7.1 does not re-ask a structured-output failure whose `output_content` is empty. §10 drops the deferral of per-vendor streaming by [proposal 0128](../../proposals/0128-llm-provider-anthropic-gemini-streaming.md)
 - §3 adds a `cache_breakpoint` marker on a message, and §3.1.1, §3.1.2 and §4 on a text block, an image block and a `Tool`: a message marker lands on the last element the mapping sends for the message that can carry it, markers on one element make one breakpoint carrying the longest lifetime class, a marker with nowhere to land sends nothing, and a malformed `ttl` is rejected before sending. §6 adds the declared `RuntimeConfig.prompt_cache` field, `{automatic?, ttl?}`, with two portable lifetime classes, `short` and `long`; a mapping that cannot honor it never rejects it, and a malformed one is rejected before sending. §6's `usage.prompt_tokens` counts every input token, cached and written included, and the new `usage.cache_creation_long_ttl_tokens` counts writes made with the `long` class. §6 *Managed-field collision* manages a clause (b) field only while the mapping produces it, and the realization paragraphs of §8.1.1, §8.2.1 and §8.3.1 say so. §7 extends the derived-value rule to a derived `prompt_tokens`. §8.1.1 sends `prompt_cache` as `prompt_cache_options` and a marker as `prompt_cache_breakpoint` on a content part, sends a marked string-content message as one part, and joins an `assistant` message's text blocks with no separator unless a breakpoint lands on it; §8.1.2 maps `cache_write_tokens` to `cache_creation_tokens`. §8.2.1 sends `automatic: true` as the top-level `cache_control` and a marker as `cache_control` on its element, sends `system` as one block per system message when one is marked, and rejects more than four breakpoints; §8.2.2 counts cache reads and writes in `prompt_tokens` and maps them to the cache fields, and §8.2.6's merge skips a `null` counter. §8.1.5.1 and §8.2.5.1 fix where the prompt-augmentation directive goes when the caller marked something it would touch. §8.3 sends nothing for either setting, and §10 lists the prompt-caching surfaces left out, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
 - §8.1.1 sends a cache breakpoint as `prompt_cache_breakpoint: {mode: "explicit"}` and MUST NOT send a `ttl` on it, because Chat Completions rejects a request that carries one. A breakpoint takes the request's lifetime, which OpenAI defaults to 30 minutes. A call's `prompt_cache.ttl: "short"` is still sent as the request-level `ttl: "30m"`, and a marker's class sends nothing; the `long` class has no wire form on this mapping. §3 *Markers on one element* limits its longest-class rule to mappings whose breakpoints take a lifetime, and §6's lifetime table follows, by [proposal 0134](../../proposals/0134-llm-provider-openai-cache-breakpoint-lifetime.md)
+- §5's `retry` bullet and §7.1 add a third adaptive field, `accept`: a caller hook that rejects content which validated against `response_schema`, failing the attempt as `structured_output_invalid` with the hook's description as `error_message` (§7). §7.1's `reask` builder returns a correction, an `assistant` and `user` pair, or no re-ask, and a reply with no text is not re-asked. §7.1 defines output retries and transient retries: the override schedule applies to output retries, counted among them; a transient retry resends the previous attempt's request; only a transient retry consults `backoff`; and `on_retry` fires before every retry. `retry_reason` comes from the prior attempt's failure and gains the value `structured_output_invalid`. The reason given for appending the failed output as an `assistant` turn no longer says Anthropic rejects consecutive same-role turns. An exception from the builder or the hook propagates unchanged, and an empty pair or an exception from the builder leaves the last sent attempt's span with its own category, by [proposal 0130](../../proposals/0130-llm-provider-call-retry-refinements.md)

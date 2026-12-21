@@ -1,6 +1,6 @@
 # 065 — Call-level retry: reask composes with per-attempt override (accumulating transcript)
 
-Verifies §7.1's statement that the two adaptive extensions **compose**, and that the reask working
+Verifies §7.1's statement that the adaptive extensions **compose**, and that the reask working
 transcript **accumulates** across retries. With both a `per_attempt_override` schedule and a `reask`
 builder, each `structured_output_invalid` reask retry applies its scheduled sampling override *and*
 appends the model's raw output plus the caller's corrective message. Attempt 0 returns
@@ -12,7 +12,7 @@ full four-message accumulation of both prior pairs, in order.
 **Spec sections exercised:**
 
 - llm-provider §7.1 — Adaptive extensions compose: `per_attempt_override` (attempt 0 base config;
-  the *i*-th override on retry *i*) and `reask` (append the model's raw output as an `assistant`
+  the *j*-th override on the *j*-th output retry) and `reask` (append the model's raw output as an `assistant`
   message then the builder's corrective message as a `user` message on `structured_output_invalid`)
   apply together on each reask retry. The working transcript starts as a copy of the caller's
   `messages` and accumulates each attempt's `(assistant output, user correction)` pair — so attempt
@@ -47,7 +47,7 @@ full four-message accumulation of both prior pairs, in order.
   corrective pair appear together on the wire request.
 - The transcript accumulates: attempt 2 carries both prior `(assistant output, user correction)`
   pairs in order, not just the most recent one.
-- Attempt 0 stays on the base config with nothing appended; overrides target retries only.
+- Attempt 0 stays on the base config with nothing appended; overrides target output retries only.
 - The call self-heals to the corrected `parsed` value; the caller's `messages` and `config` are
   unmutated; both reask retries carry `retry_reason = reask`.
 
