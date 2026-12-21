@@ -2775,11 +2775,10 @@ tokens no bucket holds, as Gemini's can, and a bucket can be omitted (above).
 carry for every OpenAI chat, Anthropic and Gemini model that prices a cache read or write, so one pair
 serves every mapping. `input_cache_creation` carries the short-lifetime write price.
 `input_cache_creation_1h` carries the long-lifetime price, and only Anthropic definitions have it; only
-llm-provider §8.2 reports the long part, so the key reaches Langfuse only for Anthropic calls. An OpenAI call that writes with the `long`
-class is priced at the short rate. Chat Completions reports its writes without a lifetime split, and
-Langfuse's OpenAI definitions carry no one-hour price, so no key the mapping could send would price them
-right. The mapping does not infer the split from the request: llm-provider §6's usage fields carry what the
-provider reports.
+llm-provider §8.2 reports the long part, so the key reaches Langfuse only for Anthropic calls. An OpenAI
+call that asks for the `long` class writes at OpenAI's 30-minute lifetime (llm-provider §8.1.1), so the
+short rate is its price. Chat Completions reports its writes without a lifetime split, and the mapping does
+not infer one from the request: llm-provider §6's usage fields carry what the provider reports.
 
 **Cache settings.** The three §5.5.16 rows are each emitted only when their source attribute is set. The
 two settings sit in `modelParameters` beside the §5.5.2 request settings. The locators describe the
@@ -3614,3 +3613,4 @@ values are stated to be strings so the rule does not silently reach a structured
 - §2, §3.4, §4.4, §4.5, §5.5.7, §5.5.9, §5.5.12, §5.5.14 and §6 use language-neutral notation. The Python configuration example and the observer and middleware code blocks become prose and pseudo-code, the `isinstance(...)` examples name the event type an observer filters on, single-language names such as `add_subgraph_node` and `ContextVar` become plain words, and the middleware-driven block restores the previous current span when its span ends. No behavior change; spec v0.120.1 (clarification, no proposal)
 - §3.4, §5.5, §5.5.4, §5.5.6, §5.5.13, §6, §8.4 to §8.4.7, §8.7, §8.9 and §11.1 use language-neutral notation. Python's `None`, `True` and `False` become `null`, `true` and `false`, keyword arguments are written `name: value`, and §3.4's metadata type is `dict<string, AttributeValue>`. §8.4.1's trace hooks are written as returning `InputValue` and `OutputValue`, with the null return stated in the text that follows. No behavior change; spec v0.120.2 (clarification, no proposal)
 - §3.4 reserves `cache_breakpoints`. §5.5.3.1's cache-creation attribute is populated whenever the provider reports a cache-write count, and the new `openarmature.llm.cache_creation.long_ttl.input_tokens` carries the writes made with the `long` lifetime class. New §5.5.16 puts the caller's prompt-cache settings and the locators of its cache breakpoint markers on the LLM provider span, ungated by `disable_provider_payload` and `disable_genai_semconv`, and §5.5.7's typed event carries both. §8.4.3 sends the Generation's usage as `usageDetails`, never the deprecated `usage`, with cache reads and writes as their own keys (`input_cache_read`, `input_cache_creation`, `input_cache_creation_1h`) and `input` net of them, while `total` stays the provider's total; it maps the cache settings to `modelParameters` and the locators to `metadata.cache_breakpoints`. §8.2, §8.7 and §8.10 name `usageDetails` in place of `usage`, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
+- §8.4.3 *Usage keys*: the short rate is the price of an OpenAI call that asks for the `long` class, because llm-provider §8.1.1 sends no lifetime for that class and the call's writes get OpenAI's 30-minute lifetime. The usage keys a Generation sends do not change, by [proposal 0134](../../proposals/0134-llm-provider-openai-cache-breakpoint-lifetime.md)

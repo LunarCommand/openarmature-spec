@@ -82,8 +82,8 @@ cases:
 
   - name: automatic_false_ttl_long_sends_mode_only
     description: |
-      prompt_cache: {automatic: false, ttl: long}. The long class reaches
-      the breakpoints only, so the request carries
+      prompt_cache: {automatic: false, ttl: long}. The long class has no wire
+      form on this mapping, so the request carries
       prompt_cache_options: {mode: explicit}, with no ttl.
     call:
       operation: complete

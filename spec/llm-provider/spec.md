@@ -172,7 +172,9 @@ never what the model answers.
   lifetime class is its own `ttl`, else the call's `prompt_cache.ttl`, and a marker with neither has
   none. The breakpoint MUST carry the longest class any of its markers has, and none when none has one,
   so the provider's default applies. So `long` beats `short`, and either beats no class: a long-lived
-  entry also serves reads within the short lifetime, so every marker is honored.
+  entry also serves reads within the short lifetime, so every marker is honored. The longest-class rule
+  holds where the mapping's breakpoints take a lifetime. Where they take none, as on §8.1, the mapping
+  MUST NOT send a lifetime on the breakpoint, whatever class the markers have.
 - **A marker that lands nowhere.** A mapping MUST NOT reject a request because a marker has nowhere to
   go on its wire, as §6 *Prompt caching* rules for `prompt_cache`. A marker on a `Tool` under §8.1, a
   message marker as above, or a marker on a block the mapping drops, such as an empty signed text block
@@ -596,11 +598,12 @@ A `RuntimeConfig` record:
 **Prompt caching.** `prompt_cache` is a cost setting: it does not change what the model answers. A
 mapping whose provider has no such setting sends nothing for it (§8.3), and a mapping that cannot honor a
 well-formed `prompt_cache` MUST NOT reject it. The two lifetime classes stand for each vendor's two
-documented lifetimes, and each §8.X mapping sends the vendor value its class maps to:
+documented lifetimes, and each §8.X mapping sends the vendor value its class maps to, where the vendor's
+request takes one:
 
 | | `short` | `long` |
 |---|---|---|
-| §8.1 OpenAI | `"30m"` | `"12h"` on a breakpoint; not sent on the request |
+| §8.1 OpenAI | `"30m"` on the request, for `prompt_cache.ttl`; not sent on a breakpoint | (not sent) |
 | §8.2 Anthropic | `"5m"` | `"1h"` |
 | §8.3 Gemini | (not sent) | (not sent) |
 
@@ -1259,10 +1262,10 @@ The mapping sends `prompt_cache_options` only when the subfields produce at leas
 only those keys. `automatic: true` asks for OpenAI's default, implicit caching, so it sends nothing, and a
 call that sets only it sends the same request as one with no `prompt_cache`. Under `mode: "explicit"`
 OpenAI caches only at the request's breakpoints, so a call with `automatic: false` and no markers is not
-cached. Chat Completions accepts only `"30m"` for the request-level `ttl`, while a breakpoint's `ttl`
-accepts `"12h"`, so the `long` class reaches the breakpoints only: a marker with no `ttl` of its own takes
-`"12h"` from the call (*Cache breakpoints*, below), and `{ttl: "long"}` alone sends no
-`prompt_cache_options`. OpenAI's automatic breakpoint keeps its 30-minute default.
+cached. Chat Completions accepts only `"30m"` for the request-level `ttl` and no `ttl` on a breakpoint. The
+request's `ttl` applies to every breakpoint, and it defaults to 30 minutes. So a breakpoint of the `short`
+class gets its lifetime without a field of its own. The `long` class has no wire form on this mapping: it
+sends nothing, on the request or on a breakpoint, and the entries the call writes get the 30-minute lifetime.
 
 OpenAI documents `prompt_cache_options` and `prompt_cache_breakpoint` for `gpt-5.6` and later. The mapping
 sends what the caller asked for whatever the bound model: `mode: "explicit"`, `ttl: "30m"` and each
@@ -1280,10 +1283,11 @@ While the mapping does not produce it, as when `prompt_cache` is absent or is `{
 `prompt_cache_retention`; neither is managed.
 
 **Cache breakpoints.** A cache breakpoint marker (§3) realizes as `prompt_cache_breakpoint: {mode:
-"explicit", ttl?}` on an OpenAI content part. Its `ttl` is the vendor value of the breakpoint's lifetime
-class (§3 *Markers on one element*, §6 *Prompt caching*), `"30m"` for `short` and `"12h"` for `long`, and
-is absent when the breakpoint has no class. A marked text or image block's part (§8.1.1.1) carries it. The
-elements of a message that can carry it are its content parts; tool calls are not content parts.
+"explicit"}` on an OpenAI content part. The mapping MUST NOT send a `ttl` on it, whatever lifetime class the
+marker or the call gives the breakpoint (§3 *Markers on one element*, §6 *Prompt caching*), since Chat
+Completions rejects a request that carries one. A marked text or image block's part (§8.1.1.1) carries the
+breakpoint. The elements of a message that can carry it are its content parts; tool calls are not content
+parts.
 
 - A marked message whose `content` is a non-empty string goes out with its content as a one-element array,
   `[{type: "text", text: <content>, prompt_cache_breakpoint: {...}}]`. This holds for every role:
@@ -2496,3 +2500,4 @@ Not covered by this specification; deferred to follow-on capabilities or proposa
 - §5 to §10 use language-neutral notation. Python's `None`, `True` and `False` become `null`, `true` and `false`, and keyword arguments are written `name: value`. §5's `complete()` signature marks optional parameters with `?`, its parameter list states the `null` default of `tools` and `config`, and "keyword-only" becomes "passed by name". §8's canonicalization example says object keys are serialized in sorted order in place of quoting Python's `json.dumps`. No behavior change; spec v0.120.2 (clarification, no proposal)
 - §8.2.6 and §8.3.6 add Anthropic and Gemini streaming: each mapping rebuilds its vendor's atomic response from the stream (Anthropic's typed server-sent events; Gemini's `streamGenerateContent?alt=sse` chunks, with the last `usageMetadata` taken whole) and maps it by its existing response mapping, and §5's provider-support sentence names all three mappings. §3 allows an empty-string response content for a `"content_filter"`, `"length"` or `"error"` finish reason, in a `Response` only. §3.1.1 and §3.1.4 allow an empty text or thinking block when it carries a `signature`, which is kept and sent back; §3.1.7 drops an empty block whose foreign signature is stripped, and rejects a message the strip leaves empty with `provider_invalid_request`; the §8.1.1 and §8.2.1 request rows apply that drop to an empty signed block from another provider's history. §8.2.1 makes the body `stream` field always managed, sending `stream: true` for a `stream`-set call, and §8.3.1 notes that Gemini has no body `stream` field. §8.2.2 and §8.3.2 leave a block or part of a type the mapping does not model out of the message and keep it in `raw`, and drop an empty unsigned text block or part; §8.2.2's `pause_turn` row allows passing the response back only when its content held no unmodeled entries. §8.3.2 adds a blocked prompt (`promptFeedback.blockReason`, no candidates) as an empty `"content_filter"` response, and maps a signed thought part to a signed `ThinkingBlock`, which §8.3.1.1 sends back. §6 emits no token event for an empty delta; its *Tool calls* bullet raises `provider_invalid_response` for unparseable streamed arguments outside `finish_reason: "error"`, and its `finish_reason: "error"` description says an in-stream error event raises its §7 category rather than returning an `"error"` response; §3.1.5's strip raises no error unless it leaves the message empty (§3.1.7). §6 also gives its structural identity an exception for Gemini signed parts, and reads usage from each mapping's terminal usage. §8.3.3 gains a precedence: a 400 or 403 error that matches the content-part row maps to `provider_unsupported_content_block`, then the code and status rows decide, with `provider_unavailable` as the fallback. §7.1 does not re-ask a structured-output failure whose `output_content` is empty. §10 drops the deferral of per-vendor streaming by [proposal 0128](../../proposals/0128-llm-provider-anthropic-gemini-streaming.md)
 - §3 adds a `cache_breakpoint` marker on a message, and §3.1.1, §3.1.2 and §4 on a text block, an image block and a `Tool`: a message marker lands on the last element the mapping sends for the message that can carry it, markers on one element make one breakpoint carrying the longest lifetime class, a marker with nowhere to land sends nothing, and a malformed `ttl` is rejected before sending. §6 adds the declared `RuntimeConfig.prompt_cache` field, `{automatic?, ttl?}`, with two portable lifetime classes, `short` and `long`; a mapping that cannot honor it never rejects it, and a malformed one is rejected before sending. §6's `usage.prompt_tokens` counts every input token, cached and written included, and the new `usage.cache_creation_long_ttl_tokens` counts writes made with the `long` class. §6 *Managed-field collision* manages a clause (b) field only while the mapping produces it, and the realization paragraphs of §8.1.1, §8.2.1 and §8.3.1 say so. §7 extends the derived-value rule to a derived `prompt_tokens`. §8.1.1 sends `prompt_cache` as `prompt_cache_options` and a marker as `prompt_cache_breakpoint` on a content part, sends a marked string-content message as one part, and joins an `assistant` message's text blocks with no separator unless a breakpoint lands on it; §8.1.2 maps `cache_write_tokens` to `cache_creation_tokens`. §8.2.1 sends `automatic: true` as the top-level `cache_control` and a marker as `cache_control` on its element, sends `system` as one block per system message when one is marked, and rejects more than four breakpoints; §8.2.2 counts cache reads and writes in `prompt_tokens` and maps them to the cache fields, and §8.2.6's merge skips a `null` counter. §8.1.5.1 and §8.2.5.1 fix where the prompt-augmentation directive goes when the caller marked something it would touch. §8.3 sends nothing for either setting, and §10 lists the prompt-caching surfaces left out, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
+- §8.1.1 sends a cache breakpoint as `prompt_cache_breakpoint: {mode: "explicit"}` and MUST NOT send a `ttl` on it, because Chat Completions rejects a request that carries one. A breakpoint takes the request's lifetime, which OpenAI defaults to 30 minutes. A call's `prompt_cache.ttl: "short"` is still sent as the request-level `ttl: "30m"`, and a marker's class sends nothing; the `long` class has no wire form on this mapping. §3 *Markers on one element* limits its longest-class rule to mappings whose breakpoints take a lifetime, and §6's lifetime table follows, by [proposal 0134](../../proposals/0134-llm-provider-openai-cache-breakpoint-lifetime.md)

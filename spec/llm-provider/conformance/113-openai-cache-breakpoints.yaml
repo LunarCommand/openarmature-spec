@@ -1,11 +1,12 @@
 # OpenAI cache breakpoints: llm-provider §3 *Cache breakpoints*, §3.1.1,
-# §3.1.2, §4, §8.1.1 *Cache breakpoints* and §8.1.1.1 (proposal 0129).
+# §3.1.2, §4, §8.1.1 *Cache breakpoints* and §8.1.1.1 (proposals 0129 and
+# 0134).
 #
 # A cache_breakpoint marker realizes as prompt_cache_breakpoint: {mode:
-# explicit, ttl?} on an OpenAI content part. Its ttl is "30m" for the short
-# class and "12h" for the long class, taken from the marker or, when the
-# marker has none, from the call's prompt_cache.ttl. A null ttl counts as
-# absent. With no class, the breakpoint carries no ttl.
+# explicit} on an OpenAI content part. The breakpoint carries no ttl,
+# whatever lifetime class the marker or the call's prompt_cache.ttl gives
+# it, because Chat Completions rejects a request that carries one. Every
+# expected body is exact, so a ttl on a breakpoint fails the call.
 #
 # - A marked text or image block's part carries the breakpoint.
 # - A marked message with non-empty string content goes out as a one-part
@@ -15,8 +16,8 @@
 # - An unmarked assistant message joins its text blocks with no separator.
 #   When a breakpoint lands on it, it sends one text part per text block, so
 #   a marker on the first block stays on the first part.
-# - Markers that land on one part make one breakpoint, with the longest
-#   class any of them has (§3 *Markers on one element*).
+# - Markers that land on one part make one breakpoint (§3 *Markers on one
+#   element*).
 # - Every breakpoint is sent: five markers on five parts are not rejected.
 #
 # calls[12] and calls[13] check the markers that land nowhere: a marked
@@ -29,10 +30,13 @@
 # for an assistant message with tool calls and no content.
 #
 # calls[14] merges a message marker with no ttl and a short block marker on a
-# call with prompt_cache {ttl: long}: the message's marker takes the call's
-# class, so the one breakpoint carries "12h".
+# call with prompt_cache {ttl: long}. The one breakpoint carries no ttl.
 #
-# calls[15] carries a marker {ttl: medium} on a Tool, its only marker, and is
+# calls[15] sets prompt_cache {automatic: false, ttl: short} on a call with two
+# markers. The lifetime goes on the request, as prompt_cache_options, and on
+# neither breakpoint.
+#
+# calls[16] carries a marker {ttl: medium} on a Tool, its only marker, and is
 # rejected before sending with provider_invalid_request (§4, §3 *A malformed
 # marker*).
 #
@@ -40,8 +44,8 @@
 # fixture 001's header defines `calls:`, the wire assertions and
 # expected_wire_bytes_identical. Each request sent consumes the next entry of
 # the root mock_provider.responses, so the list holds one response for each of
-# calls[0] to calls[14]. A call rejected before sending consumes none.
-# calls[15] comes last, so a request it wrongly sends finds no response left
+# calls[0] to calls[15]. A call rejected before sending consumes none.
+# calls[16] comes last, so a request it wrongly sends finds no response left
 # and fails, as under the pre-send-reject convention.
 
 mock_provider:
@@ -166,11 +170,18 @@ mock_provider:
         model: test-model
         choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
         usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
+    - status: 200
+      body:
+        id: cc-113-15
+        object: chat.completion
+        created: 1700000015
+        model: test-model
+        choices: [{index: 0, message: {role: assistant, content: "OK."}, finish_reason: stop}]
+        usage: {prompt_tokens: 40, completion_tokens: 1, total_tokens: 41}
 
 calls:
-  # calls[0]: marked text and image blocks. A marker with no ttl, on a call
-  # with no prompt_cache, gives {mode: explicit}; a marker {ttl: short} adds
-  # ttl: "30m".
+  # calls[0]: marked text and image blocks. A marker with no ttl and a marker
+  # {ttl: short} each give {mode: explicit}.
   - operation: complete
     messages:
       - role: user
@@ -191,8 +202,8 @@ calls:
             - {type: text, text: "Compare these two charts.", prompt_cache_breakpoint: {mode: explicit}}
             - type: image_url
               image_url: {url: "https://example.invalid/chart-a.png"}
-              prompt_cache_breakpoint: {mode: explicit, ttl: "30m"}
-            - {type: text, text: "The second chart is newer.", prompt_cache_breakpoint: {mode: explicit, ttl: "30m"}}
+              prompt_cache_breakpoint: {mode: explicit}
+            - {type: text, text: "The second chart is newer.", prompt_cache_breakpoint: {mode: explicit}}
             - type: image_url
               image_url: {url: "https://example.invalid/chart-b.png"}
               prompt_cache_breakpoint: {mode: explicit}
@@ -202,8 +213,9 @@ calls:
         finish_reason: stop
 
   # calls[1]: prompt_cache: {ttl: long}. A marker with no ttl of its own, and
-  # a marker {ttl: null}, each take "12h" from the call. {ttl: long} alone
-  # sends no prompt_cache_options (fixture 112).
+  # a marker {ttl: null}, each give {mode: explicit}: the call's class puts no
+  # ttl on a breakpoint. {ttl: long} alone sends no prompt_cache_options
+  # (fixture 112).
   - operation: complete
     messages:
       - role: user
@@ -218,8 +230,8 @@ calls:
       messages:
         - role: user
           content:
-            - {type: text, text: "Here is the handbook.", prompt_cache_breakpoint: {mode: explicit, ttl: "12h"}}
-            - {type: text, text: "Here is the appendix.", prompt_cache_breakpoint: {mode: explicit, ttl: "12h"}}
+            - {type: text, text: "Here is the handbook.", prompt_cache_breakpoint: {mode: explicit}}
+            - {type: text, text: "Here is the appendix.", prompt_cache_breakpoint: {mode: explicit}}
             - {type: text, text: "Which section covers leave?"}
     expected_wire_request_absent_keys: [prompt_cache_options]
     expected:
@@ -437,7 +449,7 @@ calls:
   # calls[9]: a marked message whose last block is also marked, in both
   # orientations, on a call with no prompt_cache. The first user message's
   # marker is short and its last block's long; the second's are the other
-  # way round. Each sends one breakpoint, on the last part, with ttl: "12h".
+  # way round. Each sends one breakpoint, on the last part, with no ttl.
   - operation: complete
     messages:
       - role: user
@@ -457,21 +469,21 @@ calls:
         - role: user
           content:
             - {type: text, text: "Policy text."}
-            - {type: text, text: "Pricing text.", prompt_cache_breakpoint: {mode: explicit, ttl: "12h"}}
+            - {type: text, text: "Pricing text.", prompt_cache_breakpoint: {mode: explicit}}
         - {role: assistant, content: "Noted."}
         - role: user
           content:
             - {type: text, text: "Question one."}
-            - {type: text, text: "Question two.", prompt_cache_breakpoint: {mode: explicit, ttl: "12h"}}
+            - {type: text, text: "Question two.", prompt_cache_breakpoint: {mode: explicit}}
     expected:
       response:
         message: {role: assistant, content: "OK.", tool_calls: null}
         finish_reason: stop
 
   # calls[10]: merged markers on a call with no prompt_cache, so no call ttl.
-  # In the first user message a short marker merges with one that has no ttl
-  # and gives ttl: "30m". In the second, two markers with no ttl give
-  # {mode: explicit} alone.
+  # In the first user message a short marker merges with one that has no ttl.
+  # In the second, two markers with no ttl merge. Each sends one breakpoint,
+  # {mode: explicit}.
   - operation: complete
     messages:
       - role: user
@@ -491,7 +503,7 @@ calls:
         - role: user
           content:
             - {type: text, text: "Policy text."}
-            - {type: text, text: "Pricing text.", prompt_cache_breakpoint: {mode: explicit, ttl: "30m"}}
+            - {type: text, text: "Pricing text.", prompt_cache_breakpoint: {mode: explicit}}
         - {role: assistant, content: "Noted."}
         - role: user
           content:
@@ -601,8 +613,8 @@ calls:
         finish_reason: stop
 
   # calls[14]: merged markers on a call with prompt_cache: {ttl: long}. The
-  # message's marker has no ttl of its own, so its class is the call's, long;
-  # its last block's marker is short. The one breakpoint carries "12h".
+  # message's marker has no ttl of its own, and its last block's marker is
+  # short. The one breakpoint is {mode: explicit}.
   - operation: complete
     messages:
       - role: user
@@ -618,12 +630,39 @@ calls:
         - role: user
           content:
             - {type: text, text: "Policy text."}
-            - {type: text, text: "Pricing text.", prompt_cache_breakpoint: {mode: explicit, ttl: "12h"}}
+            - {type: text, text: "Pricing text.", prompt_cache_breakpoint: {mode: explicit}}
     expected:
       response:
         message: {role: assistant, content: "OK.", tool_calls: null}
         finish_reason: stop
-  # calls[15]: the call's only marker sits on a Tool and its ttl is "medium".
+
+  # calls[15]: prompt_cache: {automatic: false, ttl: short} with two markers.
+  # The request carries ttl: "30m" in prompt_cache_options. A marker with no
+  # ttl of its own and a marker {ttl: long} each give {mode: explicit}.
+  - operation: complete
+    messages:
+      - role: user
+        content:
+          - {type: text, text: "Here is the handbook.", cache_breakpoint: {}}
+          - {type: text, text: "Here is the appendix.", cache_breakpoint: {ttl: long}}
+          - {type: text, text: "Which section covers leave?"}
+    config:
+      prompt_cache: {automatic: false, ttl: short}
+    expected_wire_request:
+      model: test-model
+      messages:
+        - role: user
+          content:
+            - {type: text, text: "Here is the handbook.", prompt_cache_breakpoint: {mode: explicit}}
+            - {type: text, text: "Here is the appendix.", prompt_cache_breakpoint: {mode: explicit}}
+            - {type: text, text: "Which section covers leave?"}
+      prompt_cache_options: {mode: explicit, ttl: "30m"}
+    expected:
+      response:
+        message: {role: assistant, content: "OK.", tool_calls: null}
+        finish_reason: stop
+
+  # calls[16]: the call's only marker sits on a Tool and its ttl is "medium".
   # The marker is malformed, so the call raises provider_invalid_request and
   # sends nothing, though a marker on a Tool sends nothing on this mapping.
   - operation: complete
