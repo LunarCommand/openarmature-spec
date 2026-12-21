@@ -1,0 +1,239 @@
+# §7.1 Call-level retry: the `accept` hook (proposal 0130). The hook runs on
+# each attempt whose content validated against response_schema. A rejection
+# fails the attempt as structured_output_invalid, with the hook's description
+# as error_message verbatim, and from there the failure is handled like any
+# other structured_output_invalid. The hook applies only to a call with a
+# response_schema.
+#
+# Every response here validates against the schema, so each failure comes
+# from the hook. The `reask` template interpolates only {error_message}, which
+# for a rejection is the hook's description, so the rendered correction is
+# asserted exactly.
+#
+# `call.retry.accept`, `reask`, `expected.wire_requests`,
+# `expected.backoff_calls` and `expected.llm_spans`: conformance-adapter
+# §5.11. `carries`: §5.12 and §5.13.
+
+cases:
+  - name: rejection_then_acceptance
+    description: |
+      The hook rejects attempt 0's valid object with "age must be under 150".
+      The re-ask appends attempt 0's output and a correction carrying that
+      description, and attempt 1's object is accepted.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 2
+        reask:
+          template: "Problem: {error_message}. Return corrected JSON."
+        accept:
+          reject: {0: "age must be under 150"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-119-a
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy","age":200}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+        - status: 200
+          body:
+            id: cc-119-b
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy","age":42}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 34, completion_tokens: 9, total_tokens: 43}
+    expected:
+      response:
+        message: {role: assistant, content: '{"name":"Cy","age":42}', tool_calls: null}
+        finish_reason: stop
+        parsed: {name: "Cy", age: 42}
+      wire_requests:
+        - appended_messages: []
+        - appended_messages:
+            - {role: assistant, content: '{"name":"Cy","age":200}'}
+            - {role: user, content: "Problem: age must be under 150. Return corrected JSON."}
+      backoff_calls: []
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
+        - attempt_index: 1
+          attributes:
+            "openarmature.llm.attempt_index": 1
+            "openarmature.llm.retry_reason": reask
+          error_category: null
+
+  - name: every_attempt_rejected
+    description: |
+      The hook rejects both attempts. The call raises structured_output_invalid
+      with the hook's description as error_message, and the last response's
+      output_content, finish_reason and usage.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 2
+        backoff: {type: deterministic, seconds: 0}
+        reask:
+          template: "Problem: {error_message}. Return corrected JSON."
+        accept:
+          reject: {0: "age must be under 150", 1: "age must be under 150"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-119-c
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy","age":200}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+        - status: 200
+          body:
+            id: cc-119-d
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy","age":180}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 34, completion_tokens: 9, total_tokens: 43}
+    expected:
+      raises:
+        category: structured_output_invalid
+        carries:
+          response_schema_present: true
+          output_content: '{"name":"Cy","age":180}'
+          error_message: "age must be under 150"
+          finish_reason: stop
+          usage: {prompt_tokens: 34, completion_tokens: 9, total_tokens: 43}
+      wire_requests:
+        - appended_messages: []
+        - appended_messages:
+            - {role: assistant, content: '{"name":"Cy","age":200}'}
+            - {role: user, content: "Problem: age must be under 150. Return corrected JSON."}
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
+        - attempt_index: 1
+          attributes:
+            "openarmature.llm.attempt_index": 1
+            "openarmature.llm.retry_reason": reask
+          error_category: structured_output_invalid
+
+  - name: rejection_without_builder_raises_at_once
+    description: |
+      No reask builder and the default classifier. The hook's rejection of
+      attempt 0 raises at once, one request is sent, and the second mock
+      response is never consumed.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 3
+        backoff: {type: deterministic, seconds: 0}
+        accept:
+          reject: {0: "age must be under 150"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-119-e
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy","age":200}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+        # Never consumed: the rejection raises on attempt 0.
+        - status: 200
+          body:
+            id: cc-119-f
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy","age":42}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+    expected_wire_request_count: 1
+    expected:
+      raises:
+        category: structured_output_invalid
+        carries:
+          response_schema_present: true
+          output_content: '{"name":"Cy","age":200}'
+          error_message: "age must be under 150"
+          finish_reason: stop
+          usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+      wire_requests:
+        - appended_messages: []
+
+  - name: accept_without_response_schema_rejected
+    description: |
+      A call with no response_schema whose retry carries an accept hook that
+      accepts everything. The call raises provider_invalid_request before
+      sending, and the mock response is never consumed.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Say hello."}]
+      retry:
+        max_attempts: 2
+        backoff: {type: deterministic, seconds: 0}
+        accept:
+          reject: {}
+    mock_provider:
+      responses:
+        # Never consumed: the call is rejected before sending.
+        - status: 200
+          body:
+            id: cc-119-g
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: 'Hello.'}
+                finish_reason: stop
+            usage: {prompt_tokens: 5, completion_tokens: 2, total_tokens: 7}
+    expected_wire_request_count: 0
+    expected:
+      raises:
+        category: provider_invalid_request

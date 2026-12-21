@@ -311,6 +311,16 @@ response-side clause.
   of changing unmarked wire bytes and fixtures 043, 053 and 107; or revisit
   how a marked `assistant` message goes out.
 
+### 0130: call-level retry refinements
+
+- **Whether a rejection by the `accept` hook should say so.** [still-relevant]:
+  a `structured_output_invalid` that llm-provider §7.1's `accept` hook raises
+  carries the hook's description as `error_message`, and nothing else tells it
+  apart from a schema violation. A field naming the rejection's source,
+  `schema` or `accept`, would let a `reask` builder branch on it without
+  reading the description's text. Neither the consumer's case nor the
+  observability mappings need it so far.
+
 ## retrieval-provider
 
 ### 0059 — embedding provider

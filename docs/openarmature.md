@@ -374,9 +374,10 @@ output, tool-choice, streaming, and per-provider wire-format mappings.
 - Pre-flight health check with explicit `ready()` method, so agents and pipelines fail fast on missing models
 - Structured output returns a parsed instance; a parse-or-validate failure surfaces as a typed failure carrying the
   raw response and its diagnostics
-- Call-level retry is opt-in and off by default: a per-attempt schedule may override `RuntimeConfig` across
-  retries, and a caller-authored `reask` builder makes a structured-output failure retryable in place, with the
-  caller supplying the corrective message and the framework authoring none (principle 7)
+- Call-level retry is opt-in and off by default: a per-attempt schedule may override `RuntimeConfig` on the
+  retries after a failed output, a caller-authored `reask` builder makes a structured-output failure retryable
+  in place, and an `accept` hook lets the caller reject valid content inside the same loop, with the caller
+  supplying every corrective word and the framework authoring none (principle 7)
 - `tool_choice` constrains the request; the response is reported exactly as the provider sent it
 - Normalized `finish_reason` (`stop` / `length` / `tool_calls` / `content_filter` / `error`) is uniform across providers
 - Streaming is a first-class response mode alongside unary completion

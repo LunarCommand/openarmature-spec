@@ -1,21 +1,22 @@
-# §7.1 Call-level retry — a transient failure interleaved inside a
-# reask-enabled loop. complete() is called with a response_schema and a reask
-# builder (NO per_attempt_override). Attempt 0 returns schema-invalid JSON
-# (missing required "age") → structured_output_invalid, which the reask builder
-# makes retryable for this call. Attempt 1 (the reask retry) carries the
-# corrective pair from attempt 0 but returns HTTP 503 → provider_unavailable, a
-# TRANSIENT failure. Attempt 2 (the transient retry) re-sends the SAME
-# accumulated transcript — a transient retry appends no new reask pair — and
-# returns corrected, schema-valid JSON; the call succeeds. Three LLM spans
-# emit; the two retries carry DISTINCT retry_reason values (attempt 1 = reask,
-# because it retried attempt 0's structured_output_invalid; attempt 2 =
-# transient, because it retried attempt 1's 503), proving retry_reason
-# discriminates the two retry causes within a single loop.
+# §7.1 Call-level retry: a transient failure interleaved inside a
+# reask-enabled loop with an override schedule (proposals 0095 and 0130).
+# complete() is called with a response_schema, a reask builder and a
+# one-entry schedule. Attempt 0 returns schema-invalid JSON (missing required
+# "age"), which the reask builder makes retryable for this call. Attempt 1,
+# the first output retry, takes the schedule's entry (temperature 0.3) and
+# carries the corrective pair from attempt 0, but returns HTTP 503. Attempt 2
+# is a transient retry: it resends attempt 1's request, the same temperature
+# and the same accumulated transcript, after the loop calls backoff(1). It
+# returns corrected JSON and the call succeeds. The two retries carry
+# distinct retry_reason values: reask for attempt 1 and transient for
+# attempt 2.
+#
+# `call.retry.reask`, `per_attempt_override`, `expected.wire_requests`,
+# `expected.backoff_calls` and `expected.llm_spans`: conformance-adapter §5.11.
 
 mock_provider:
   responses:
-    # Attempt 0 — valid JSON, but missing the required "age" field →
-    # structured_output_invalid. The reask builder makes this retryable.
+    # Attempt 0: valid JSON missing "age", so structured_output_invalid.
     - status: 200
       body:
         id: cc-066-a
@@ -26,16 +27,13 @@ mock_provider:
             message: {role: assistant, content: '{"name":"Eve"}'}
             finish_reason: stop
         usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
-    # Attempt 1 (reask retry) — HTTP 503 → provider_unavailable (transient).
-    # Its REQUEST carries the reask pair accumulated from attempt 0.
+    # Attempt 1 (output retry 0): HTTP 503, provider_unavailable.
     - status: 503
       body:
         error:
           type: "service_unavailable"
           message: "service down"
-    # Attempt 2 (transient retry) — corrected JSON that validates. Its REQUEST
-    # re-sends the SAME accumulated transcript as attempt 1 (a transient retry
-    # appends nothing new).
+    # Attempt 2 (transient retry): corrected JSON that validates.
     - status: 200
       body:
         id: cc-066-c
@@ -51,6 +49,7 @@ call:
   operation: complete
   messages:
     - {role: user, content: "Generate a person record."}
+  config: {temperature: 0.0}
   response_schema:
     type: object
     properties:
@@ -60,11 +59,10 @@ call:
     additionalProperties: false
   retry:
     max_attempts: 3
-    backoff: {type: deterministic, seconds: 0}
-    # Reask builder stand-in; interpolates {error_message}, so the rendered
-    # user message is asserted via content_contains below. NO
-    # per_attempt_override — this fixture isolates the transient/reask
-    # interleave, not sampling composition.
+    per_attempt_override:
+      - {temperature: 0.3}
+    # The template interpolates {error_message}, so the rendered user message
+    # is asserted with content_contains below.
     reask:
       template: "Fix {output_content}: {error_message}"
 
@@ -76,45 +74,34 @@ expected:
       tool_calls: null
     finish_reason: stop
     parsed: {name: "Eve", age: 50}
-  # Attempt 0 carries only the caller's original messages (nothing appended).
-  # Attempt 1 (reask retry) appends attempt 0's pair: the model's raw output as
-  # an assistant message, then the builder's rendered correction as a user
-  # message. Attempt 2 (transient retry) re-sends the EXACT SAME accumulated
-  # transcript as attempt 1 — a transient retry appends no new reask pair —
-  # proving the transient attempt carries the accumulated reask transcript
-  # through unchanged. User corrections use content_contains (the template
-  # interpolates the implementation-defined {error_message}); the assistant
-  # output is asserted exactly (the verbatim model output).
+  # Attempt 0 sends the base config and the caller's messages. Attempt 1
+  # takes the schedule's entry and appends attempt 0's pair. Attempt 2
+  # resends attempt 1's request exactly: the same temperature and the same
+  # accumulated transcript, with nothing new appended.
   wire_requests:
-    # Attempt 0 — base attempt; nothing appended.
-    - appended_messages: []
-    # Attempt 1 (reask retry) — appends attempt 0's corrective pair.
-    - appended_messages:
+    - sampling: {temperature: 0.0}
+      appended_messages: []
+    - sampling: {temperature: 0.3}
+      appended_messages:
         - {role: assistant, content: '{"name":"Eve"}'}
         - {role: user, content_contains: ["Fix", '{"name":"Eve"}']}
-    # Attempt 2 (transient retry) — SAME accumulated transcript as attempt 1;
-    # the transient retry appends nothing new.
-    - appended_messages:
+    - sampling: {temperature: 0.3}
+      appended_messages:
         - {role: assistant, content: '{"name":"Eve"}'}
         - {role: user, content_contains: ["Fix", '{"name":"Eve"}']}
+  # Only the transient retry calls backoff, with the failed attempt's index.
+  backoff_calls: [1]
   llm_spans:
-    # Attempt 0 — base attempt; FAILED structured_output_invalid (missing
-    # "age"); carries no retry_reason.
     - attempt_index: 0
       attributes:
         "openarmature.llm.attempt_index": 0
       attributes_absent: ["openarmature.llm.retry_reason"]
       error_category: structured_output_invalid
-    # Attempt 1 (reask retry) — retried BECAUSE attempt 0 was a reasked
-    # structured_output_invalid (retry_reason = reask), but attempt 1 itself
-    # FAILED transient (provider_unavailable).
     - attempt_index: 1
       attributes:
         "openarmature.llm.attempt_index": 1
         "openarmature.llm.retry_reason": reask
       error_category: provider_unavailable
-    # Attempt 2 (transient retry) — retried BECAUSE attempt 1 was a 503
-    # (retry_reason = transient); corrected and succeeds.
     - attempt_index: 2
       attributes:
         "openarmature.llm.attempt_index": 2

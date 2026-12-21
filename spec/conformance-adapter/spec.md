@@ -1392,8 +1392,9 @@ llm-provider call fixtures configure a `complete()` call under `call:` and mock 
 per-attempt responses under `mock_provider.responses:` (an ordered list consumed one per attempt, in the
 order attempts are issued; a fixture MAY supply more entries than the loop consumes — e.g. to prove it stops
 early). This section documents the directives supporting llm-provider §7.1's adaptive call-level retry —
-the two `call.retry` adaptive fields (`per_attempt_override`, `reask`) plus the `expected.wire_requests` and
-`attributes_absent` assertion surfaces. It also carries **`attribute_truncation`**, which asserts
+the three `call.retry` adaptive fields (`per_attempt_override`, `reask`, `accept`), a stand-in for its
+`classifier`, and the `expected.wire_requests`, `expected.backoff_calls` and `attributes_absent` assertion
+surfaces. It also carries **`attribute_truncation`**, which asserts
 observability §5.5.5's per-value byte cap on a span attribute. That directive is not a retry directive; it
 sits here because it is a span-entry assertion and belongs beside `attributes_absent`, its nearest
 structural sibling. The section also defines **`mock_provider.capabilities`**, the mock's capability
@@ -1416,17 +1417,28 @@ llm-provider fixtures 026, 027, 072 and 118 use the first, 040, 041, 050, 051, 0
 and 016, 035, 039 and 049 the third.
 
 **Call configuration.** Beyond the pipeline-utilities §6.1 four-field record, the `call.retry`
-mapping accepts the two llm-provider adaptive fields (llm-provider §7.1):
+mapping accepts the three llm-provider adaptive fields (llm-provider §7.1) and a classifier stand-in:
 
-- **`per_attempt_override: [<RuntimeConfig partial>, ...]`** — the retry override schedule. Entry
-  *i* applies to retry *i* (attempt *i+1*); attempt 0 uses the base `config` unchanged. Each entry is
-  a `RuntimeConfig` (llm-provider §6) partial merged onto the base for that attempt.
-- **`reask: {template: <str>}`** — a declarative stand-in for the caller's reask builder (a real
-  builder is a callable, which a data fixture cannot hold). The template is a string with
-  `{output_content}` / `{error_message}` placeholders; on a `structured_output_invalid` attempt the
-  adapter renders it with that error's 0082 surface (llm-provider §7) and wires the result as the
-  message the builder returns. The adapter MUST NOT contribute any text beyond the rendered template
-  — the fixture's purpose is to prove OA authors no prompt of its own (llm-provider §7.1).
+- **`per_attempt_override: [<RuntimeConfig partial>, ...]`**: the override schedule. Entry *j* applies to
+  the *j*-th output retry (llm-provider §7.1 *Two kinds of retry*), and a transient retry resends the
+  previous attempt's request. Attempt 0 uses the base `config` unchanged. Each entry is a `RuntimeConfig`
+  (llm-provider §6) partial merged onto the base. An absent or empty list applies no override.
+- **`reask: {template: <str>, assistant?: <str>, no_reask_when?: {finish_reason: [<reason>, ...]}}`**: a
+  declarative stand-in for the caller's reask builder (a real builder is a callable, which a data fixture
+  cannot hold). `template` and `assistant` are strings with `{output_content}` / `{error_message}`
+  placeholders, which the adapter renders with the failed attempt's 0082 surface (llm-provider §7). With
+  only `template`, the stand-in returns the template's rendering as a correction. With `assistant` as
+  well, it returns a pair whose `assistant` content is the rendering of `assistant` and whose `user`
+  content is the rendering of `template`. For a failure whose `finish_reason` is listed in
+  `no_reask_when`, it returns no re-ask instead. The adapter MUST NOT contribute any text beyond the
+  rendered templates, since the fixture's purpose is to prove OA authors no prompt of its own
+  (llm-provider §7.1).
+- **`accept: {reject: {<attempt_index>: <description>, ...}}`**: a stand-in for the caller's `accept` hook
+  (llm-provider §7.1). It rejects the response of each listed attempt with that description, verbatim, and
+  accepts every other response. An empty `reject` mapping accepts every response.
+- **`classifier: {transient_categories: [<category>, ...]}`**: a stand-in for a caller's classifier. It
+  allows a retry exactly for an error whose llm-provider §7 category is listed. It replaces the default
+  classifier, so a category it does not list is not retried.
 
 **Per-attempt outbound-request assertion.** Under `expected:`, **`wire_requests: [<entry>, ...]`** is
 an ordered list — one entry per attempt the retry loop issued — asserting that attempt's outbound
@@ -1436,9 +1448,11 @@ attempt):
 - **`sampling: { ... }`**: declared `RuntimeConfig` fields (llm-provider §6), read from the attempt's
   realized wire request (e.g. `{temperature: 0.3}`), for verifying `per_attempt_override`.
 - **`appended_messages: [<msg>, ...]`** — the messages the loop appended to the working transcript
-  **after** the caller's original messages, in order — for verifying reask (llm-provider §7.1). A
-  reask retry appends the pair `{role: assistant, content: <the model's raw output>}` then
-  `{role: user, content: <the builder's rendered correction>}`, accumulating across retries. Each
+  **after** the caller's original messages, in order — for verifying reask (llm-provider §7.1). An
+  output retry whose builder returned a correction appends `{role: assistant, content: <the model's raw
+  output>}` then `{role: user, content: <the rendered correction>}`; one whose builder returned a pair
+  appends the pair's `assistant` content then its `user` content; and one with no re-ask appends nothing.
+  The pairs accumulate across retries. Each
   `<msg>` asserts either `{role: <user|assistant>, content: <str>}` (exact — proving the appended
   text is exactly the model's output / the builder's rendering and nothing OA-authored) or
   `{role: <role>, content_contains: [<str>, ...]}` (substring set — used when the reask template
@@ -1446,10 +1460,17 @@ attempt):
   assert the literal template text and the verbatim `{output_content}` this way). An empty list `[]`
   asserts **no** appended messages (attempt 0, and reask-off cases).
 
-Every reachable retry-loop attempt is **append-only** (a reask retry appends an `assistant`/`user`
-pair; a transient retry appends nothing), so `appended_messages` expresses every case. This generalizes
+Every reachable retry-loop attempt is **append-only** (an output retry appends one `assistant`/`user`
+pair or nothing; a transient retry appends nothing), so `appended_messages` expresses every case.
+This generalizes
 the single-request `expected_wire_request` convention (provider wire-mapping fixtures) to the per-attempt
 retry-loop case.
+
+**Backoff assertion.** Under `expected:`, **`backoff_calls: [<int>, ...]`** lists the `attempt_index`
+values the retry loop passed to `backoff`, in order, one per call (llm-provider §7.1 *Backoff behavior*).
+When a call's `expected` carries it, the adapter supplies the call's `backoff`: one that records each call
+and returns zero seconds, in place of any `backoff` the call's `retry` names. An empty list asserts that
+`backoff` was never called.
 
 **Per-attempt span assertion.** Under `expected:`, **`llm_spans: [<span entry>, ...]`** asserts the LLM
 provider spans a call produced. The list is exhaustive and positional: it has exactly one entry per LLM
@@ -1496,8 +1517,8 @@ result as a case that never carried it, which makes the case vacuous rather than
 llm-provider call fixtures assert a raised `structured_output_invalid` error (llm-provider §7, its diagnostics
 surface per 0082) via an `expected.raises` block (§5.8) with `category: structured_output_invalid` and a `carries`
 mapping. The `carries` block asserts the error's exposed fields. The 0016 structured-output fixtures (022 / 023),
-the 0095 reask fixtures (063 / 064) and the 0126 fixtures (082 / 083) use them; the other 0095 fixtures are
-success-path and raise nothing.
+the 0095 reask fixtures (063 / 064), the 0126 fixtures (082 / 083) and the 0130 `accept` fixture (119) use
+them; the other 0095 fixtures are success-path and raise nothing.
 
 **Key naming.** These keys follow the general raised-error `carries` convention (§5.13); this block is the
 llm-provider `structured_output_invalid` **instance** of it. Each key names an llm-provider §7 error field,
@@ -1507,6 +1528,8 @@ with the flavor suffixes (`_present` / `_mentions`) and the mapping-valued subse
 - **`response_schema_present: <bool>`** — the error exposes the requested `response_schema` (llm-provider §5 / §7).
 - **`output_content: <str>`** — exact-equality on the error's `output_content` (llm-provider §7): the
   response's message content as the mapping produced it, which failed to parse or validate.
+- **`error_message: <str>`**: exact equality on the error's `error_message`, for a description whose wording
+  the spec fixes, such as a rejection by the caller's `accept` hook (llm-provider §7).
 - **`error_message_present: <bool>`** — the error's `error_message` (llm-provider §7) is present. Used when
   the wording is not asserted (e.g. a parse failure with no specific field to name).
 - **`error_message_mentions: <str | [str, ...]>`**: a substring, or a non-empty list of substrings, the
@@ -2298,3 +2321,4 @@ rule rather than an independent sanction: both are homes in the recognized vocab
 - §5.1, §5.5, §6.2, §6.5 and §6.8 use language-neutral notation. Python's `None` and `True` become `null` and `true`, and keyword arguments are written `name: value`. No behavior change; spec v0.120.2 (clarification, no proposal)
 - §5.16's `expected_wire_url` compares the path and query under `mapping: gemini`, without the scheme, the host or a `key` query parameter; §5.11's list of fixtures using the mock capability flags adds 085 and 049 by [proposal 0128](../../proposals/0128-llm-provider-anthropic-gemini-streaming.md)
 - §5.1's `calls_llm` defines `tools`, the tool list the call passes, written as llm-provider §4 fields. §5.5's `mock_llm` mapping form takes `mapping: openai | anthropic`, so an observability fixture can drive the Anthropic wire, and an event's `prompt_cache` is an exact position. §5.11's list of fixtures using the mock capability flags adds 118, 109 and 101. §5.16 adds `expected_wire_request_at`, which asserts single elements of a request body by path, and its count rule names it. §8.4's exact positions add an event's `prompt_cache` and the elements `expected_wire_request_at` reaches, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
+- §5.11 follows llm-provider §7.1's two kinds of retry: entry *j* of `per_attempt_override` applies to the *j*-th output retry, and a transient retry resends the previous attempt's request. The `reask` stand-in gains `assistant`, which makes it return a pair, and `no_reask_when`, which makes it return no re-ask for a listed `finish_reason`. New stand-ins for the `accept` hook (`accept: {reject: ...}`) and a caller's classifier (`classifier: {transient_categories: [...]}`), and a new `expected.backoff_calls` assertion. §5.12 adds a bare `error_message` key for exact equality, by [proposal 0130](../../proposals/0130-llm-provider-call-retry-refinements.md)
