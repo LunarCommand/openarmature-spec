@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-12-19
-- **Accepted:** 2026-12-19
+- **Accepted:** 2026-12-20
 - **Targets:**
   - spec/llm-provider/spec.md: modifies §3 (*Markers on one element*: a mapping whose breakpoints take no
     lifetime sends the breakpoint without one); modifies §6 (*Prompt caching*: the §8.1 row of the lifetime
