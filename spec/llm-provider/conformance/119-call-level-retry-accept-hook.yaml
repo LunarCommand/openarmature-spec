@@ -5,14 +5,20 @@
 # other structured_output_invalid. The hook applies only to a call with a
 # response_schema.
 #
-# Every response here validates against the schema, so each failure comes
-# from the hook. The `reask` template interpolates only {error_message}, which
-# for a rejection is the hook's description, so the rendered correction is
-# asserted exactly.
+# In cases 1 to 3, 7 and 8 every response validates against the schema, so
+# each failure comes from the hook. The `reask` template interpolates only
+# {error_message}, which for a rejection is the hook's description, so the
+# rendered correction is asserted exactly.
+#
+# An exception the hook raises propagates unchanged and ends the call. The
+# `accept` stand-in raises a provider_unavailable error on each attempt listed
+# under `raises`. The default classifier treats that category as transient, so
+# a loop that passes the exception to its classifier retries and fails case 8.
 #
 # `call.retry.accept`, `reask`, `expected.wire_requests`,
-# `expected.backoff_calls` and `expected.llm_spans`: conformance-adapter
-# §5.11. `carries`: §5.12 and §5.13.
+# `expected.backoff_calls`, `expected.on_retry_calls` and `expected.llm_spans`:
+# conformance-adapter §5.11. `raises` and its `from_stand_in`: §5.8.
+# `carries`: §5.12 and §5.13.
 
 cases:
   - name: rejection_then_acceptance
@@ -388,3 +394,66 @@ cases:
           output_content: '{"name":"Cy","age":200}'
           error_message: ""
           finish_reason: stop
+
+  - name: hook_exception_propagates
+    description: |
+      Attempt 0's object validates, and the hook raises a provider_unavailable
+      error instead of returning. The call raises that error unchanged. A reask
+      template is supplied, so treating the exception as a rejection would send
+      a second request, and the default classifier would retry the category.
+      One request is sent, and neither on_retry nor backoff is called.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 3
+        reask:
+          template: "Problem: {error_message}. Return corrected JSON."
+        accept:
+          reject: {}
+          raises: {0: "accept hook failed"}
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-119-l
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy","age":42}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 9, total_tokens: 29}
+        # Never consumed: the hook's exception ends the call after attempt 0.
+        - status: 200
+          body:
+            id: cc-119-m
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Cy","age":43}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 34, completion_tokens: 9, total_tokens: 43}
+    expected_wire_request_count: 1
+    expected:
+      raises:
+        from_stand_in: accept
+      wire_requests:
+        - appended_messages: []
+      on_retry_calls: []
+      backoff_calls: []
+      # No error_category: llm-provider §7.1 does not say what category the
+      # span of the attempt the hook was judging carries when the hook raises.
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]

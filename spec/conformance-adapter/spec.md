@@ -1106,10 +1106,16 @@ The raised-error directives:
   - **`raised_at: registration`** asserts that the error was raised while registering or compiling, before
     any `invoke()` call.
   - **`carries`** follows §5.13.
-- **`raises: {category: <category>, carries: { ... }}`**: under a call's `expected:` in llm-provider and
-  prompt-management fixtures. It asserts that the operation raised instead of returning. `category` compares
-  with the error's category identifier and `carries` follows §5.13; no other sub-key is defined. It excludes
-  `response` at the same position.
+- **`raises: {category: <category>, carries: { ... }} | {from_stand_in: <reask | accept>}`**: under a call's
+  `expected:` in llm-provider and prompt-management fixtures. It asserts that the operation raised instead
+  of returning. It reads the error the operation itself raised. When the harness runs the call inside a
+  one-node invocation (§5.11 `llm_spans`), that is the error the call raised inside the node, before the
+  engine wraps it. `category` compares with the error's category identifier and `carries` follows §5.13.
+  `from_stand_in` asserts instead that the error is the exception §5.11's named stand-in raised, compared
+  by identity: the same exception, not wrapped in or replaced by another error. It also asserts that the
+  stand-in raised exactly once. `from_stand_in` MUST NOT be combined with `category` or `carries`, and an
+  adapter MUST reject a fixture that combines them with `fixture_schema_invalid` (§9). No other sub-key is
+  defined. `raises` excludes `response` at the same position.
 - **`expected_compile_error: <category>`** — a scalar asserting that **compilation** (not invocation)
   fails with the named graph-engine §2 compile-error category (e.g. `no_declared_entry`,
   `mapping_references_undeclared_field`, `conflicting_projection_forms`, `reducer_configuration_invalid`).
@@ -1423,8 +1429,8 @@ the three llm-provider adaptive fields (llm-provider §7.1). These entries are d
   the *j*-th output retry (llm-provider §7.1 *Two kinds of retry*), and a transient retry resends the
   previous attempt's request. Attempt 0 uses the base `config` unchanged. Each entry is a `RuntimeConfig`
   (llm-provider §6) partial merged onto the base. An absent or empty list applies no override.
-- **`reask: {template: <str>, assistant?: <str>, no_reask_when?: {finish_reason: [<reason>, ...]}}`**: a
-  declarative stand-in for the caller's reask builder (a real builder is a callable, which a data fixture
+- **`reask: {template: <str>, assistant?: <str>, no_reask_when?: {finish_reason: [<reason>, ...]}} | {raises: <message>}`**:
+  a declarative stand-in for the caller's reask builder (a real builder is a callable, which a data fixture
   cannot hold). `template` and `assistant` are strings with `{output_content}` / `{error_message}`
   placeholders, which the adapter renders with the failed attempt's 0082 surface (llm-provider §7). With
   only `template`, the stand-in returns the template's rendering as a correction. With `assistant` as
@@ -1432,10 +1438,19 @@ the three llm-provider adaptive fields (llm-provider §7.1). These entries are d
   content is the rendering of `template`. For a failure whose `finish_reason` is listed in
   `no_reask_when`, it returns no re-ask instead. The adapter MUST NOT contribute any text beyond the
   rendered templates, since the fixture's purpose is to prove OA authors no prompt of its own
-  (llm-provider §7.1).
-- **`accept: {reject: {<attempt_index>: <description>, ...}}`**: a stand-in for the caller's `accept` hook
-  (llm-provider §7.1). It rejects the response of each listed attempt with that description, verbatim, and
-  accepts every other response. An empty `reject` mapping accepts every response.
+  (llm-provider §7.1). With `raises`, the stand-in raises instead of returning: each time it is invoked,
+  it raises a new error with that message and the llm-provider §7 category `provider_unavailable`, built as
+  the implementation's own error of that category. The default classifier treats that category as
+  transient, so a loop that passes the exception to its classifier retries and fails the case. `raises`
+  MUST NOT be combined with another key, and an adapter MUST reject a stand-in that combines them with
+  `fixture_schema_invalid` (§9).
+- **`accept: {reject: {<attempt_index>: <description>, ...}, raises?: {<attempt_index>: <message>, ...}}`**:
+  a stand-in for the caller's `accept` hook (llm-provider §7.1). It rejects the response of each attempt
+  listed under `reject` with that description, verbatim. On each attempt listed under `raises`, it raises an
+  error with that message instead of returning, of the kind the `reask` stand-in raises. It accepts every
+  other response, so an empty `reject` mapping with no `raises` accepts every response. An attempt MUST NOT
+  be listed under both, and an adapter MUST reject a stand-in that lists one under both with
+  `fixture_schema_invalid` (§9).
 - **`classifier: {transient_categories: [<category>, ...]}`**: a stand-in for a caller's classifier. It
   allows a retry exactly for an error whose llm-provider §7 category is listed, and it replaces the
   default classifier. A `reask` stand-in still makes `structured_output_invalid` retryable whatever the
@@ -2328,4 +2343,4 @@ rule rather than an independent sanction: both are homes in the recognized vocab
 - §5.1, §5.5, §6.2, §6.5 and §6.8 use language-neutral notation. Python's `None` and `True` become `null` and `true`, and keyword arguments are written `name: value`. No behavior change; spec v0.120.2 (clarification, no proposal)
 - §5.16's `expected_wire_url` compares the path and query under `mapping: gemini`, without the scheme, the host or a `key` query parameter; §5.11's list of fixtures using the mock capability flags adds 085 and 049 by [proposal 0128](../../proposals/0128-llm-provider-anthropic-gemini-streaming.md)
 - §5.1's `calls_llm` defines `tools`, the tool list the call passes, written as llm-provider §4 fields. §5.5's `mock_llm` mapping form takes `mapping: openai | anthropic`, so an observability fixture can drive the Anthropic wire, and an event's `prompt_cache` is an exact position. §5.11's list of fixtures using the mock capability flags adds 118, 109 and 101. §5.16 adds `expected_wire_request_at`, which asserts single elements of a request body by path, and its count rule names it. §8.4's exact positions add an event's `prompt_cache` and the elements `expected_wire_request_at` reaches, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
-- §5.11 follows llm-provider §7.1's two kinds of retry: entry *j* of `per_attempt_override` applies to the *j*-th output retry, and a transient retry resends the previous attempt's request. The `reask` stand-in gains `assistant`, which makes it return a pair, and `no_reask_when`, which makes it return no re-ask for a listed `finish_reason`. New stand-ins for the `accept` hook (`accept: {reject: ...}`) and a caller's classifier (`classifier: {transient_categories: [...]}`), and new `expected.backoff_calls` and `expected.on_retry_calls` assertions. §5.1's `calls_llm` `retry` key names all four entries. §5.12 adds a bare `error_message` key for exact equality, and its `output_content` covers content the `accept` hook rejected, by [proposal 0130](../../proposals/0130-llm-provider-call-retry-refinements.md)
+- §5.11 follows llm-provider §7.1's two kinds of retry: entry *j* of `per_attempt_override` applies to the *j*-th output retry, and a transient retry resends the previous attempt's request. The `reask` stand-in gains `assistant`, which makes it return a pair, and `no_reask_when`, which makes it return no re-ask for a listed `finish_reason`. New stand-ins for the `accept` hook (`accept: {reject: ...}`) and a caller's classifier (`classifier: {transient_categories: [...]}`), and new `expected.backoff_calls` and `expected.on_retry_calls` assertions. The `reask` and `accept` stand-ins take `raises`, which makes them raise a `provider_unavailable` error, and §5.8's `raises` assertion gains `from_stand_in`, which asserts that the call raised that error unchanged. §5.8 says `raises` reads the error the call itself raised, before a one-node harness wraps it. §5.1's `calls_llm` `retry` key names all four entries. §5.12 adds a bare `error_message` key for exact equality, and its `output_content` covers content the `accept` hook rejected, by [proposal 0130](../../proposals/0130-llm-provider-call-retry-refinements.md)

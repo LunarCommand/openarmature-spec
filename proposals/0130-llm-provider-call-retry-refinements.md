@@ -16,10 +16,11 @@
     `structured_output_invalid`; the stated reason for appending the failed output as an `assistant` turn).
   - spec/conformance-adapter/spec.md: modifies §5.11 (the `per_attempt_override` directive's indexing follows
     §7.1: entry *j* applies to the *j*-th output retry; the `reask` stand-in gains `assistant` and
-    `no_reask_when`; new `accept` and `classifier` stand-ins; new `expected.backoff_calls` and
-    `expected.on_retry_calls` assertions); modifies §5.12 (a bare `error_message` key asserts the error's
-    `error_message` exactly, and `output_content` covers content the `accept` hook rejected); modifies §5.1
-    (`calls_llm`'s `retry` key names all four entries).
+    `no_reask_when`; new `accept` and `classifier` stand-ins; the `reask` and `accept` stand-ins can raise;
+    new `expected.backoff_calls` and `expected.on_retry_calls` assertions); modifies §5.8 (`raises` gains
+    `from_stand_in`, asserting that the call raised a stand-in's exception unchanged); modifies §5.12 (a bare
+    `error_message` key asserts the error's `error_message` exactly, and `output_content` covers content the
+    `accept` hook rejected); modifies §5.1 (`calls_llm`'s `retry` key names all four entries).
 - **Related:** 0050, 0082, 0095, 0126, 0131
 
 ## Summary
@@ -286,13 +287,16 @@ with no schedule, or all re-asks, which keep today's behavior.
   `accept` with no `reask` builder and the default classifier raises on attempt 0; `accept` on a call without
   a `response_schema` raises `provider_invalid_request` before sending; content that fails the schema is
   never passed to the hook, so the error reports the schema violation; a tool-call reply is never passed to
-  the hook and is returned; and an empty description rejects.
+  the hook and is returned; an empty description rejects; and an exception from the hook propagates
+  unchanged, with one request sent and neither `on_retry` nor `backoff` called.
 - **120** (`call-level-reask-builder-results`): the builder returns a pair after each of two failures, and
   attempt 2 carries the first pair forward and appends the second, with no failed output in any request; one
   call meets a cut-off and a failed check, with the stand-in returning no re-ask on `"length"` and a
   correction on `"stop"`, and `appended_messages` and `retry_reason` asserted per attempt; a pair with empty
   `assistant` content fails with `provider_invalid_request`, no further request is sent, `on_retry` is not
-  called, and attempt 0's span keeps `structured_output_invalid`.
+  called, and attempt 0's span keeps `structured_output_invalid`; and an exception from the builder
+  propagates unchanged, with one request sent, neither `on_retry` nor `backoff` called, and attempt 0's span
+  keeping `structured_output_invalid`.
 - **121** (`call-level-retry-kinds-and-backoff`): the worked example above. Re-asks and output retries don't
   consult `backoff`, and a transient retry does, with the failed attempt's index. `on_retry` fires before all
   three retries.
@@ -302,17 +306,23 @@ with no schedule, or all re-asks, which keep today's behavior.
   covers a `null` `output_content`: §3 has a mapping use the empty string for a response with no content, so a
   conforming mapping never produces one.
 
-
+**Harness, conformance-adapter §5.8, §5.11 and §5.12:**
 
 - **`per_attempt_override`.** The directive's description follows §7.1. Entry *j* applies to the *j*-th output
   retry, and a transient retry resends the previous attempt's request. An absent or empty list applies no
   override.
-- **`reask: {template, assistant?, no_reask_when?}`.** `assistant` is a template rendered with the same
-  placeholders; when present, the stand-in returns a pair whose `assistant` content is its rendering.
-  `no_reask_when: {finish_reason: [<reason>, ...]}` makes the stand-in return no re-ask for a failure whose
-  `finish_reason` is listed.
-- **`accept: {reject: {<attempt_index>: <description>}}`.** A stand-in for the caller's hook. It rejects the
-  response of each listed attempt with that description and accepts every other.
+- **`reask: {template, assistant?, no_reask_when?} | {raises: <message>}`.** `assistant` is a template
+  rendered with the same placeholders; when present, the stand-in returns a pair whose `assistant` content is
+  its rendering. `no_reask_when: {finish_reason: [<reason>, ...]}` makes the stand-in return no re-ask for a
+  failure whose `finish_reason` is listed. With `raises`, which takes no other key, the stand-in raises a new
+  error with that message and the category `provider_unavailable` each time it is invoked. The default
+  classifier treats that category as transient, so a loop that passes the exception to its classifier
+  retries.
+- **`accept: {reject: {<attempt_index>: <description>}, raises?: {<attempt_index>: <message>}}`.** A stand-in
+  for the caller's hook. It rejects the response of each attempt listed under `reject` with that description
+  and accepts every other, except that it raises such an error on each attempt listed under `raises`. An
+  attempt can't be listed under both. An adapter rejects a stand-in that breaks either rule with
+  `fixture_schema_invalid`.
 - **`expected.backoff_calls: [<int>, ...]`.** The `attempt_index` values the loop passed to `backoff`, in order.
   The adapter supplies a backoff that records each call and returns zero seconds.
 - **`expected.on_retry_calls: [<int>, ...]`.** The `attempt_index` values the loop passed to `on_retry`, in
@@ -321,6 +331,10 @@ with no schedule, or all re-asks, which keep today's behavior.
   a retry exactly for a listed category and replaces the default classifier. Fixtures 061 and 122 use it.
 - **§5.12's `error_message`.** A bare key asserting the error's `error_message` exactly, for a rejection by
   the `accept` hook, whose wording the spec fixes.
+- **§5.8's `raises: {from_stand_in: <reask | accept>}`.** Asserts that the call raised the exception the
+  named stand-in raised, compared by identity, not wrapped in or replaced by another error, and that the
+  stand-in raised exactly once. It can't be combined with `category` or `carries`. §5.8 also says `raises`
+  reads the error the call itself raised, before a one-node harness wraps it. Fixtures 119 and 120 use it.
 
 ## Versioning
 
@@ -372,6 +386,10 @@ implementation passing them today fails both until it applies the schedule to ou
 1. Should a `structured_output_invalid` raised by the `accept` hook say so, for example with a field naming the
    rejection's source, `schema` or `accept`? A builder can tell the two apart only from the description's text.
    Neither the consumer's case nor the observability mappings need it so far.
+2. What does the failure event carry when the `reask` builder or the `accept` hook raises? graph-engine §6's
+   typed failure event carries a §7 error category, which such an exception does not have. When the hook
+   raises, the span of the attempt it was judging is open in the same way: that attempt failed in no other
+   way, so it has no category of its own to keep.
 
 ## Out of scope
 

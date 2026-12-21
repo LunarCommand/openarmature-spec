@@ -49,8 +49,8 @@ this fixture's YAML defines. The high points:
   exclusive with `expected.raises`.
 - `expected.response.raw_check.required_keys`: each listed top-level key of `raw` holds exactly
   the mock body's value for that key. Other keys MAY be present. Defined only for an atomic call.
-- `expected.raises`: the operation raised an error of the stated category (conformance-adapter
-  §5.8).
+- `expected.raises`: the operation raised an error of the stated category, or with `from_stand_in`,
+  the exception a retry stand-in raised (conformance-adapter §5.8).
 - The conformance harness in each implementation supplies a mock provider that consumes the YAML
   and exercises the implementation's normalized API. Live LLM calls are out of scope for this
   suite (per spec §9).

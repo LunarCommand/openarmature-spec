@@ -4,13 +4,18 @@
 # its user content. No re-ask appends nothing, and the next attempt resends
 # the working transcript as it stands. Every result consumes the same
 # max_attempts budget. A pair whose assistant content is empty fails the call
-# with provider_invalid_request, and no further request is sent.
+# with provider_invalid_request, and no further request is sent. An
+# exception the builder raises propagates unchanged and ends the call.
 #
-# The `reask` stand-in returns a pair when it carries `assistant`, and no
-# re-ask for a failure whose finish_reason is listed in `no_reask_when`.
+# The `reask` stand-in returns a pair when it carries `assistant`, no re-ask
+# for a failure whose finish_reason is listed in `no_reask_when`, and raises a
+# provider_unavailable error when it carries `raises`. The default classifier
+# treats that category as transient, so a loop that passes the builder's
+# exception to its classifier retries and fails case 4.
 #
-# `call.retry.reask`, `expected.wire_requests`, `expected.backoff_calls` and
-# `expected.llm_spans`: conformance-adapter §5.11.
+# `call.retry.reask`, `expected.wire_requests`, `expected.backoff_calls`,
+# `expected.on_retry_calls` and `expected.llm_spans`: conformance-adapter
+# §5.11. `raises` and its `from_stand_in`: §5.8.
 
 cases:
   - name: pair_replaces_the_echoed_output
@@ -236,6 +241,65 @@ cases:
       wire_requests:
         - appended_messages: []
       on_retry_calls: []
+      llm_spans:
+        - attempt_index: 0
+          attributes:
+            "openarmature.llm.attempt_index": 0
+          attributes_absent: ["openarmature.llm.retry_reason"]
+          error_category: structured_output_invalid
+
+  - name: builder_exception_propagates
+    description: |
+      Attempt 0 lacks "age", and the builder raises a provider_unavailable
+      error instead of returning. The call raises that error unchanged, and the
+      second mock response is never consumed. Neither on_retry nor backoff is
+      called, since no further request is sent, and attempt 0's span keeps its
+      own category, not the error's.
+    call:
+      operation: complete
+      messages: [{role: user, content: "Generate a person record."}]
+      response_schema:
+        type: object
+        properties:
+          name: {type: string}
+          age: {type: integer}
+        required: [name, age]
+        additionalProperties: false
+      retry:
+        max_attempts: 3
+        reask:
+          raises: "reask builder failed"
+    mock_provider:
+      responses:
+        - status: 200
+          body:
+            id: cc-120-j
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Gus"}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 20, completion_tokens: 6, total_tokens: 26}
+        # Never consumed: the builder's exception ends the call after attempt 0.
+        - status: 200
+          body:
+            id: cc-120-k
+            object: chat.completion
+            model: gpt-test
+            choices:
+              - index: 0
+                message: {role: assistant, content: '{"name":"Gus","age":51}'}
+                finish_reason: stop
+            usage: {prompt_tokens: 28, completion_tokens: 9, total_tokens: 37}
+    expected_wire_request_count: 1
+    expected:
+      raises:
+        from_stand_in: reask
+      wire_requests:
+        - appended_messages: []
+      on_retry_calls: []
+      backoff_calls: []
       llm_spans:
         - attempt_index: 0
           attributes:

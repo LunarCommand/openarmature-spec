@@ -325,7 +325,9 @@ response-side clause.
   builder or the `accept` hook propagate unchanged and end the call.
   graph-engine §6's typed failure event carries a §7 error category, which
   such an exception does not have. Whether the event is emitted, and with
-  what category, is unspecified.
+  what category, is unspecified. When the hook raises, the span of the
+  attempt it was judging is open in the same way: that attempt failed in no
+  other way, so it has no category of its own to keep.
 
 ## retrieval-provider
 
