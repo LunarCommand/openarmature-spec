@@ -28,6 +28,14 @@
 #   - Cases 1 and 2 differ in the payload flag: case 1 keeps the default
 #     (`disable_provider_payload: true`), case 2 sets it to false. Both assert
 #     `retry_reason` on attempt 1's span and the full `attempts` list.
+#   - `<path_X>` is a binding token (conformance-adapter §5.10) for a call's
+#     `structured_output_path`, as in fixture 161. In case 7 the span and the
+#     failure event bind the same token, so the event must report the path of
+#     the last dispatched attempt's request rather than null.
+#   - `metrics` names every recorded measurement (conformance-adapter §5.8).
+#     In case 8 the attempt the hook raised on records its duration without an
+#     `error.type`, and the failure, which sent no request, records none
+#     (observability §11).
 
 cases:
   - name: reask_success_two_records
@@ -494,6 +502,8 @@ cases:
       request was sent for the failure, so the event's finish_reason and
       usage are null, and attempts hold attempt 0's record alone, with its
       own structured_output_invalid. Attempt 0's span keeps that category.
+      The event's structured_output_path is attempt 0's, the path on its
+      span.
     state:
       fields:
         answer: {type: string, default: ""}
@@ -550,6 +560,7 @@ cases:
         - attempt_index: 0
           attributes:
             "openarmature.llm.attempt_index": 0
+            "openarmature.llm.structured_output.path": "<path_a>"
           attributes_absent: ["openarmature.llm.retry_reason"]
           error_category: structured_output_invalid
       observers:
@@ -560,6 +571,7 @@ cases:
               error_category: provider_unavailable
               finish_reason: null
               usage: null
+              structured_output_path: "<path_a>"
               attempts:
                 - attempt_index: 0
                   retry_reason: null
@@ -577,6 +589,8 @@ cases:
       the call ends with an LlmFailedEvent of that category. Attempt 0 had no
       failure of its own, so its record carries a null error_category beside
       its finish_reason and usage, and its span carries no error category.
+      Its duration sample carries no error.type, and the failure, which sent
+      no request, adds no duration sample.
     state:
       fields:
         answer: {type: string, default: ""}
@@ -624,6 +638,7 @@ cases:
           choices:
             - {index: 0, message: {role: assistant, content: '{"name":"Hal","age":43}'}, finish_reason: stop}
           usage: {prompt_tokens: 34, completion_tokens: 9, total_tokens: 43}
+    enable_metrics: true
     otel_observer: {}
     typed_observers:
       - name: collector
@@ -655,3 +670,26 @@ cases:
           event_counts:
             - {event_type: LlmCompletionEvent, count: 0}
             - {event_type: LlmFailedEvent, count: 1}
+      metrics:
+        # Attempt 0, from the implementation's record of the attempt, since
+        # the failure event does not report it. It had no failure of its own,
+        # so its duration carries no error.type.
+        - instrument: "openarmature.gen_ai.client.token.usage"
+          value: 20
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            openarmature.gen_ai.token.type: "input"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+        - instrument: "openarmature.gen_ai.client.token.usage"
+          value: 9
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            openarmature.gen_ai.token.type: "output"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"
+        - instrument: "openarmature.gen_ai.client.operation.duration"
+          dimensions:
+            openarmature.gen_ai.operation: "chat"
+            gen_ai.request.model: "gpt-test"
+            gen_ai.system: "openai"

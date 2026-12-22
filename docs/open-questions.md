@@ -529,9 +529,11 @@ response-side clause.
   carries its request settings (0126), and the case behind proposal 0131 did
   not ask for them. They can be added later without breaking a reader.
 - **Whether an attempt record should carry its latency.** [still-relevant]:
-  the event's `latency_ms` covers the whole call, backoff waits included, and
-  each attempt's span carries that attempt's duration. A per-attempt latency on
-  the record would put both on the Langfuse Generation's `call_attempts`.
+  `LlmCompletionEvent.latency_ms` does not say what it covers under call-level
+  retry, `LlmFailedEvent.latency_ms` covers one attempt, and each attempt's
+  span carries that attempt's duration. A per-attempt latency on the record
+  would put every attempt's latency on the Langfuse Generation's
+  `call_attempts`.
 - **A callback exception without a §7 category.** [still-relevant]: when the
   `reask` builder or the `accept` hook raises an exception that carries no
   llm-provider §7 category, often a bug in the caller's own code, graph-engine
@@ -540,6 +542,12 @@ response-side clause.
   dispatched. The OTel spans keep each attempt's usage. Reporting such a
   failure on the event would need an event that can carry a failure outside
   the §7 categories.
+- **A duration sample for a call rejected before sending.** [still-relevant]:
+  observability §11 records no duration sample for a failure raised after a
+  call's last dispatched attempt, because it sent no request. A call the
+  implementation's pre-send validation rejects sends no request either, but
+  §11 still names its `LlmFailedEvent` as the source of a failed call's
+  duration sample. Proposal 0131 settled only the first case.
 
 ### 0126: structured-output failure completeness
 

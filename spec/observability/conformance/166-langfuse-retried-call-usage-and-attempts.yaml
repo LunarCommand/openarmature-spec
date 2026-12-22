@@ -234,7 +234,9 @@ cases:
       gets a 503, the last attempt, and the call raises provider_unavailable.
       That category carries no response of its own, but the failed Generation
       still carries attempt 0's usage in usageDetails, and
-      metadata.call_attempts holds both records.
+      metadata.call_attempts holds both records. The failure event's
+      finish_reason is null, so the Generation carries no
+      metadata.finish_reason, though attempt 0 stopped normally.
     state:
       fields:
         answer: {type: string, default: ""}
@@ -309,4 +311,97 @@ cases:
                       finish_reason: null
                       error_category: provider_unavailable
                       usage: null
+                metadata_absent: [finish_reason]
+                children: []
+
+  - name: per_attempt_rules_differ_from_summing_first
+    description: |
+      Attempt 0 lacks "age". It reports prompt_tokens 50 with 80 read from the
+      cache, more than its prompt, and total_tokens 60. The re-ask's attempt 1
+      reports prompt_tokens 130, no cache read, completion_tokens 12, and
+      total_tokens 150, more than its prompt and completion. Per attempt,
+      attempt 0's input subtraction comes out negative, so it yields no input,
+      and input is attempt 1's 130. Summing first would give 180 - 80 = 100.
+      total is 60 + 150 = 210, where a sum of the buckets would give 232.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          messages: [{role: user, content: "Generate a person record."}]
+          model: gpt-test
+          stores_response_in: answer
+          retry:
+            max_attempts: 2
+            backoff: {type: deterministic, seconds: 0}
+            reask: {template: "Return the full JSON object."}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-166e-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Ed"}'}, finish_reason: stop}
+          # cached_tokens 80 > prompt_tokens 50: an inconsistent report the
+          # mapping keeps as reported (llm-provider §6).
+          usage:
+            prompt_tokens: 50
+            completion_tokens: 10
+            total_tokens: 60
+            prompt_tokens_details: {cached_tokens: 80}
+      - status: 200
+        body:
+          id: cc-166e-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Ed","age":37}'}, finish_reason: stop}
+          # total_tokens 150 > 130 + 12: the total counts tokens no bucket holds.
+          usage: {prompt_tokens: 130, completion_tokens: 12, total_tokens: 150}
+    otel_observer: {}
+    langfuse_observer: {}
+    expected:
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                usageDetails:
+                  input: 130
+                  input_cache_read: 80
+                  output: 22
+                  total: 210
+                usageDetails_absent_keys:
+                  [input_cache_creation, input_cache_creation_1h, input_cache_creation_5m]
+                metadata:
+                  finish_reason: stop
+                  call_attempts:
+                    - attempt_index: 0
+                      retry_reason: null
+                      finish_reason: stop
+                      error_category: structured_output_invalid
+                      usage: {prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, cached_tokens: 80}
+                    - attempt_index: 1
+                      retry_reason: reask
+                      finish_reason: stop
+                      error_category: null
+                      usage: {prompt_tokens: 130, completion_tokens: 12, total_tokens: 150}
                 children: []

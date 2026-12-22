@@ -927,9 +927,9 @@ span unless the span itself is suppressed via `disable_llm_spans`:
   semconv adds a stable `gen_ai.*` equivalent in a future release, a follow-on proposal MAY
   mirror this attribute to both namespaces per the §5.5.3 / §5.5.3.1 mirror pattern.
 - `openarmature.llm.retry_reason`: string. Why this attempt was scheduled, from the failure of the attempt
-  before it (llm-provider §7.1): `transient`, `reask` or `structured_output_invalid`. Set on every LLM provider
-  span whose `openarmature.llm.attempt_index` is 1 or more, and never on attempt 0. Not gated by
-  `disable_provider_payload`.
+  before it (llm-provider §7.1): `transient`, `reask` or `structured_output_invalid`. It **MUST** be set on
+  every LLM provider span whose `openarmature.llm.attempt_index` is 1 or more, and **MUST NOT** be set on
+  attempt 0. Not gated by `disable_provider_payload`.
 - `openarmature.llm.structured_output.path` (string). The call's `structured_output_path` (graph-engine
   §6). When a `response_schema` was supplied and a request was dispatched (graph-engine §6), it **MUST** be
   set on the LLM provider span; otherwise it **MUST NOT** be set. A classification, not payload: not gated by
@@ -1737,17 +1737,19 @@ those WARNING surfaces are SHOULD, while the span attribute + the §11 metrics a
 **Under call-level retry,** the span attribute is evaluated per attempt and the other surfaces once per call.
 
 - **Each attempt's span** carries `openarmature.llm.token_budget.exceeded` evaluated from that attempt's own
-  usage, as it carries that attempt's request and usage (§5.5.2). The last attempt's span evaluates from the
-  terminal typed event. A caught attempt's span evaluates from the implementation's record of that attempt,
-  the record §11 samples a caught attempt's token usage from. An attempt with no usage, such as one that
-  failed transiently, is not evaluated. The declared-budget attributes (`openarmature.prompt.token_budget.*`)
-  go on every attempt's span, since the budget belongs to the call.
+  usage, as it carries that attempt's request and usage (§5.5.2). The attempt whose outcome the terminal
+  typed event reports evaluates from that event. Every other dispatched attempt evaluates from the
+  implementation's record of that attempt, the record §11 samples its token usage from. That includes the
+  last dispatched attempt of a call that failed after it, before another request went out, since the
+  terminal event then reports that failure. An attempt with no usage, such as one that failed transiently,
+  is not evaluated. The declared-budget attributes (`openarmature.prompt.token_budget.*`) go on every
+  attempt's span, since the budget belongs to the call.
 - **The WARNING record (§7), the Langfuse WARNING level and `token_budget_exceeded` flag (§8.4.3), and the
   §11.2 token-budget instruments** come once per call, from the terminal typed event's usage. When that event
-  carries no usage, as for a failure raised before the next request went out, nothing is evaluated once per
-  call, and only the attempt spans carry an evaluation. A call whose last attempt is within budget emits no
-  WARNING record and increments no counter, even when an earlier attempt went over. The utilization histogram
-  records one observation per declared bound, from the last attempt.
+  carries no usage, as for a failure raised after the last dispatched attempt (graph-engine §6), nothing is
+  evaluated once per call, and only the attempt spans carry an evaluation. A call whose terminal event is
+  within budget emits no WARNING record and increments no counter, even when an earlier attempt went over.
+  The utilization histogram records one observation per declared bound, from the terminal event's usage.
 
 So the spans say which attempt went over, and the log record and the metrics count calls.
 
@@ -2829,8 +2831,8 @@ an over-budget **failure**, where the `ERROR` level / statusMessage win, is stil
 OTel attribute (the ERROR status is unchanged; the flag is additive metadata). The flag is emitted (`true` or
 `false`) whenever a budget was declared and at least one bound is evaluable, and is **absent** — not `false` —
 when no bound is evaluable (all relevant counters not-reported, per 0101). Under call-level retry the level,
-the `statusMessage` and the flag come from the last attempt (§5.5.15), so on a retried call the
-`statusMessage`'s actual count can be smaller than `usageDetails.input`, which counts every attempt.
+the `statusMessage` and the flag come once per call from the terminal typed event (§5.5.15), so on a retried
+call the `statusMessage`'s actual count can be smaller than `usageDetails.input`, which counts every attempt.
 
 **Failed Generation for `structured_output_invalid`.** On a `structured_output_invalid` failure (the
 graph-engine §6 `LlmFailedEvent` response-side surface, per §5.5.7), the **failed** Generation populates
@@ -2839,9 +2841,10 @@ the same Generation fields the table above maps for a success — `generation.ou
 `generation.metadata.finish_reason` / `response_model` / `response_id` — **in addition to** its
 `level = "ERROR"` + `openarmature.error.category` mapping (§8.4.2), not in place of it. The failed
 generation thus shows the raw output, real token usage, and the stop reason (`finish_reason == "length"`
-= truncation) rather than null / zero. Every other failure category carries no response, so its failed
-Generation has `output` absent, and `usageDetails` absent unless an earlier attempt of the call reported
-usage (*Call-level retry* below).
+= truncation) rather than null / zero. Every other failure category carries no response, and nor does a
+failure raised after the call's last dispatched attempt, whatever its category (graph-engine §6). Such a
+failed Generation has `output` absent, and `usageDetails` absent unless an attempt of the call reported usage
+(*Call-level retry* below).
 
 **Failed Generation error message (payload-gated).** Independently of the response-side output above, a failed
 Generation of any category, sourced from the graph-engine §6 `LlmFailedEvent` (§5.5.7), carries `error_type` in
@@ -2867,8 +2870,9 @@ the single Generation is the terminal completion the typed `LlmCompletionEvent` 
 completion); on retry exhaustion it is the terminal failed Generation (`observation.level = "ERROR"` + the §4
 category, per the §8.4.2 mapping, and, when that terminal failure is `structured_output_invalid`, also
 `generation.output` and `metadata.finish_reason` from the `LlmFailedEvent` response-side surface, per the
-*Failed Generation* note above). The Generation's `output` and `metadata.finish_reason` come from the last
-attempt, its `usageDetails` from every attempt, and its `metadata.call_attempts` from the attempt summary.
+*Failed Generation* note above). The Generation's `output` and `metadata.finish_reason` come from the
+terminal typed event, its `usageDetails` from every attempt, and its `metadata.call_attempts` from the attempt
+summary.
 This differs from **node-level** retry (pipeline-utilities §6.1), where each node attempt is its own logical
 run and §8.3 renders one observation per attempt, keyed by `observation.metadata.attempt_index`.
 
@@ -2881,13 +2885,17 @@ that attempt's values.
 
 The sum applies to a failed Generation too. A failed Generation whose own category carries no response still
 carries the usage of earlier attempts that had one. Langfuse prices each usage bucket, so the Generation's
-cost is the cost of every request the call made. The event's own `usage` keeps meaning the last attempt's.
+cost is the cost of every request the call made. The event's own `usage` still reports only the call's
+outcome (graph-engine §6).
 
 **The attempt summary.** When the terminal event's `attempts` holds more than one record, the Generation
-carries it as `generation.metadata.call_attempts`: the list of attempt records, each with `attempt_index`,
-`retry_reason`, `finish_reason`, `error_category` and `usage`. It is not gated by
-`disable_provider_payload`, since none of its fields is model text. A single-attempt call omits it, because
-its Generation already carries the same facts. §3.4 reserves the key.
+carries it as `generation.metadata.call_attempts`: the list of attempt records, each with all five keys,
+`attempt_index`, `retry_reason`, `finish_reason`, `error_category` and `usage`, and a null value written as
+JSON null rather than left out. It is not gated by `disable_provider_payload`, since none of its fields is
+model text. A single-attempt call omits it. Its Generation then carries that attempt's facts, except when
+the call failed after the attempt, before a second request went out: the attempt's own `finish_reason` and
+`error_category` then show on its span (§5.5) and in the event's `attempts`, not on the Generation. §3.4
+reserves the key.
 
 **Token events are not rendered (streaming, proposal 0062).** The bundled Langfuse observer does NOT
 render the graph-engine §6 `LlmTokenEvent`: no per-token observations. The Generation observation
@@ -3182,8 +3190,8 @@ observer's setting (per §8.9). When the flag is `false`, the observer:
 When the flag is `true` (default), `generation.input`, `generation.output`,
 `generation.metadata.request_extras`, and a failed Generation's `generation.metadata.error_message`
 MUST NOT be set on the Generation observation. Other fields (model, modelParameters, usageDetails,
-metadata.system, metadata.response_model, metadata.response_id, metadata.cache_breakpoints, prompt
-linkage) continue to emit per
+metadata.system, metadata.response_model, metadata.response_id, metadata.cache_breakpoints,
+metadata.call_attempts, prompt linkage) continue to emit per
 §8.4.3 and §8.4.4 regardless of the payload flag, as does a failed Generation's
 `metadata.error_type` and its error category / `statusMessage`, which are classifications rather than
 harvested text (§5.5.4, §8.4.2).
@@ -3432,10 +3440,12 @@ per-call spans. Metric observations are a projection of the same §6 observer ev
 LLM completion event (§5.5.7), typed embedding event (§5.5.9), and typed rerank event (§5.5.14) for
 successful calls, and the typed `LlmFailedEvent` / `EmbeddingFailedEvent` / `RerankFailedEvent`
 (graph-engine §6, per proposals 0058 / 0059 / 0060) for failed calls (the source of a failed call's
-duration sample and its `error.type` dimension, §11.3). An LLM attempt that call-level retry catches
-has no typed event of its own (graph-engine §6), so its duration sample, its `error.type` and any
-token-usage samples come from the implementation's record of that attempt, the same data its §5.5 span
-carries. Metrics introduce no other data source.
+duration sample and its `error.type` dimension, §11.3, apart from a failure raised after the call's last
+dispatched attempt, which records no duration sample, §11.2). An LLM attempt whose outcome the terminal
+typed event does not report has no typed event of its own (graph-engine §6). That is an attempt that
+call-level retry catches, and the last dispatched attempt of a call that failed after it. Its duration
+sample, its `error.type` and any token-usage samples come from the implementation's record of that attempt,
+the same data its §5.5 span carries. Metrics introduce no other data source.
 
 ### 11.1 Emission and the Meter
 
@@ -3492,8 +3502,8 @@ the duration histogram records **once per attempt** — each attempt is a real l
 failed attempt carries `error.type` (§11.3) — matching the per-attempt span model. The token-usage
 histogram records **only for an attempt that returned a usage record** — failed attempts that received
 no response contribute nothing, **but a `structured_output_invalid` failure carries a usage record (on
-the call's `LlmFailedEvent.usage` when it is the call's last attempt, per §5.5.7, and in the
-implementation's record of the attempt when retry catches it) and records token usage like a completion**
+the call's `LlmFailedEvent.usage` when that event reports the attempt, per §5.5.7, and otherwise in the
+implementation's record of the attempt) and records token usage like a completion**
 (the response was received; tokens were consumed; the duration histogram and its `error.type` dimension
 per §11.3 are unchanged). The attempt index is deliberately NOT a dimension (it would create
 unbounded cardinality); attempts are disambiguated on the spans, not the metrics. A failure raised after
@@ -3548,7 +3558,7 @@ free-form per-request values).
 | `gen_ai.request.model` | both | §5.5.3 / §5.5.8 request model | Adopted directly as a **recognized-core** de-facto-standard name (§5.5 carve-out) — the model key the LLM (§5.5.3), embedding (§5.5.8), and rerank (§5.5.13) spans already emit. Cardinality is bounded by the set of models in use. |
 | `gen_ai.system` | both | §5.5.3 / §5.5.8 system identifier | Adopted directly as a recognized-core name and **retained** per the *post-adoption retention* rule (upstream removed it in favor of `gen_ai.provider.name`; §5.5.3). The provider identifier all three spans already emit. |
 | `openarmature.gen_ai.token.type` | token.usage only | `"input"` / `"output"` | Mirrors the **peripheral** Development `gen_ai.token.type`. |
-| `error.type` | duration only, when the attempt errored | the llm-provider §7 error category (per retrieval-provider §7 for embedding and rerank), carried as `error_category` on the graph-engine §6 typed `LlmFailedEvent` / `EmbeddingFailedEvent` / `RerankFailedEvent`, or, for an LLM attempt that call-level retry catches, the category that attempt failed with | **Stable** core semantic-conventions attribute (not GenAI-scoped), used directly. Absent on an attempt that succeeded. |
+| `error.type` | duration only, when the attempt errored | the llm-provider §7 error category (per retrieval-provider §7 for embedding and rerank), carried as `error_category` on the graph-engine §6 typed `LlmFailedEvent` / `EmbeddingFailedEvent` / `RerankFailedEvent` when that event reports the attempt, or otherwise, for an LLM attempt under call-level retry, the category the implementation's record gives that attempt | **Stable** core semantic-conventions attribute (not GenAI-scoped), used directly. Absent on an attempt with no failure of its own, such as one that succeeded or one whose valid content the `accept` hook raised on (llm-provider §7.1). |
 | `openarmature.gen_ai.token_budget.kind` | the token-budget instruments only | `"input"` / `"total"` | The budgeted bound a `token_budget.exceeded` / `.utilization` observation pertains to (proposal 0083). Low-cardinality (two values). |
 
 The two `openarmature.*`-mirrored dimensions track the peripheral Development `gen_ai.operation.name` /
@@ -3661,4 +3671,4 @@ values are stated to be strings so the rule does not silently reach a structured
 - §3.4, §5.5, §5.5.4, §5.5.6, §5.5.13, §6, §8.4 to §8.4.7, §8.7, §8.9 and §11.1 use language-neutral notation. Python's `None`, `True` and `False` become `null`, `true` and `false`, keyword arguments are written `name: value`, and §3.4's metadata type is `dict<string, AttributeValue>`. §8.4.1's trace hooks are written as returning `InputValue` and `OutputValue`, with the null return stated in the text that follows. No behavior change; spec v0.120.2 (clarification, no proposal)
 - §3.4 reserves `cache_breakpoints`. §5.5.3.1's cache-creation attribute is populated whenever the provider reports a cache-write count, and the new `openarmature.llm.cache_creation.long_ttl.input_tokens` carries the writes made with the `long` lifetime class. New §5.5.16 puts the caller's prompt-cache settings and the locators of its cache breakpoint markers on the LLM provider span, ungated by `disable_provider_payload` and `disable_genai_semconv`, and §5.5.7's typed event carries both. §8.4.3 sends the Generation's usage as `usageDetails`, never the deprecated `usage`, with cache reads and writes as their own keys (`input_cache_read`, `input_cache_creation`, `input_cache_creation_1h`) and `input` net of them, while `total` stays the provider's total; it maps the cache settings to `modelParameters` and the locators to `metadata.cache_breakpoints`. §8.2, §8.7 and §8.10 name `usageDetails` in place of `usage`, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
 - §8.4.3 *Usage keys*: the short rate is the price of an OpenAI call that asks for the `long` class, because llm-provider §8.1.1 sends no lifetime for that class and the call's writes get OpenAI's 30-minute lifetime. The usage keys a Generation sends do not change, by [proposal 0134](../../proposals/0134-llm-provider-openai-cache-breakpoint-lifetime.md)
-- §5.5 defines `openarmature.llm.retry_reason` (`transient`, `reask` or `structured_output_invalid`), set from attempt 1 on and never gated, and the `structured_output.path` rule says "dispatched". §5.5.15: under call-level retry each attempt's span evaluates `openarmature.llm.token_budget.exceeded` from its own usage, while the WARNING record, the Langfuse WARNING level and flag, and the §11.2 token-budget instruments come once per call from the terminal event. §7's token-budget WARNING record carries `openarmature.llm.attempt_index` and, from attempt 1, `openarmature.llm.retry_reason`. §8.4.3: a Generation's `usageDetails` sums every attempt the call dispatched, and `metadata.call_attempts` carries the attempt summary, ungated, when the call made more than one attempt. §3.4 reserves `call_attempts`. §11: a failure raised after the last dispatched attempt, such as an empty re-ask pair or an exception from the `reask` builder or `accept` hook, sent no request and records no duration sample. New fixtures 164 to 166, and 028 gains a case, by [proposal 0131](../../proposals/0131-observability-retry-attempts.md)
+- §5.5 defines `openarmature.llm.retry_reason` (`transient`, `reask` or `structured_output_invalid`), which MUST be set from attempt 1 on and MUST NOT be set on attempt 0, never gated, and the `structured_output.path` rule says "dispatched". §5.5.15: under call-level retry each attempt's span evaluates `openarmature.llm.token_budget.exceeded` from its own usage, taken from the terminal event for the attempt that event reports and from the implementation's record for every other, while the WARNING record, the Langfuse WARNING level and flag, and the §11.2 token-budget instruments come once per call from the terminal event. §7's token-budget WARNING record carries `openarmature.llm.attempt_index` and, from attempt 1, `openarmature.llm.retry_reason`. §8.4.3: a Generation's `usageDetails` sums every attempt the call dispatched, and `metadata.call_attempts` carries the attempt summary, ungated, when the call made more than one attempt, each record with all five keys; §8.7 lists it among the fields the payload flag leaves alone, and the Generation's `output` and `finish_reason` come from the terminal event. §3.4 reserves `call_attempts`. §11: a failure raised after the last dispatched attempt, such as an empty re-ask pair or an exception from the `reask` builder or `accept` hook, sent no request and records no duration sample, and §11's sources name the terminal event for the attempt it reports and the implementation's record for every other. New fixtures 164 to 166, and 028 gains a case, by [proposal 0131](../../proposals/0131-observability-retry-attempts.md)
