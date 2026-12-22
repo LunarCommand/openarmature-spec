@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-12-13
-- **Accepted:** 2026-12-20
+- **Accepted:** 2026-12-21
 - **Targets:**
   - spec/graph-engine/spec.md: modifies §6 (`LlmCompletionEvent` and `LlmFailedEvent` gain `attempts`, one
     record per attempt whose request was dispatched, each with its `attempt_index`, `retry_reason`,
