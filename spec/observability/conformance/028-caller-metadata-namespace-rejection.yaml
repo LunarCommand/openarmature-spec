@@ -469,3 +469,29 @@ cases:
       invoke_rejects_at_api_boundary: true
       no_spans_emitted: true
       no_langfuse_observations_emitted: true
+
+  - name: rejects_reserved_oa_name_call_attempts
+    description: |
+      Caller supplies the bare key `call_attempts`, the OA-emitted
+      generation-metadata key that carries a retried call's attempt summary
+      (§8.4.3). Newly reserved per §3.4 by proposal 0131; the framework MUST
+      reject at the invoke() boundary.
+    state:
+      fields:
+        msg:
+          type: string
+          default: ""
+    entry: noop
+    nodes:
+      noop:
+        update: {msg: "should never run"}
+    edges:
+      - {from: noop, to: END}
+    initial_state: {}
+    caller_metadata:
+      tenantId: "acme-corp"
+      call_attempts: "caller-supplied"
+    expected:
+      invoke_rejects_at_api_boundary: true
+      no_spans_emitted: true
+      no_langfuse_observations_emitted: true

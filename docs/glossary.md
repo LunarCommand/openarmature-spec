@@ -7,7 +7,7 @@ for alphabetical lookup. The gloss orients — the linked spec section is author
 
 ## Index
 
-- **A** — [Accept hook](#accept-hook) · [Adapter](#adapter) · [Assertion shape](#assertion-shape) · [Attribute namespace](#attribute-namespace)
+- **A** — [Accept hook](#accept-hook) · [Adapter](#adapter) · [Assertion shape](#assertion-shape) · [Attempt summary](#attempt-summary) · [Attribute namespace](#attribute-namespace)
 - **B** — [Batch chunking](#batch-chunking) · [Branch middleware](#branch-middleware) · [Branch spec](#branch-spec)
 - **C** — [Cache breakpoint](#cache-breakpoint) · [Call-level retry](#call-level-retry) · [`carries`](#carries) · [Case](#case) · [Cause chain](#cause-chain) · [ChatMessage](#chat-message) · [ChatSegment](#chat-segment) · [ChatTurnOutcome](#chat-turn-outcome) · [Checkpointer](#checkpointer) · [Checkpointing](#checkpointing) · [CheckpointRecord](#checkpoint-record) · [`chunk_size`](#chunk-size) · [Compile-time warning](#compile-time-warning) · [Compiled graph](#compiled-graph) · [Conditionally-managed field](#conditionally-managed-field) · [`contains_event`](#contains-event) · [Content block](#content-block) · [ContentBlockTemplate](#content-block-template) · [ConversationHistory](#conversation-history) · [Correlation ID](#correlation-id)
 - **D** — [Declared same-name projection boundary](#declared-projection-boundary) · [Decoded-value deep equality](#decoded-value-deep-equality) · [Degraded instance](#degraded-instance) · [Detached trace mode](#detached-trace-mode) · [Directive](#directive) · [Directive vocabulary](#directive-vocabulary) · [Drain](#drain) · [Driving span](#driving-span)
@@ -116,6 +116,7 @@ for alphabetical lookup. The gloss orients — the linked spec section is author
 
 ## Observability
 
+- **Attempt summary**{#attempt-summary} — The `attempts` list on a call's terminal LLM event: one record per attempt whose request was dispatched, each with its `attempt_index`, `retry_reason`, `finish_reason`, `error_category` and `usage`. A call without [call-level retry](#call-level-retry) has one record. The Langfuse Generation sums the records' usage in `usageDetails` and, for a call with more than one attempt, carries them as `metadata.call_attempts`. [graph-engine §6](capabilities/graph-engine.md#6-observer-hooks), [observability §8.4.3](capabilities/observability.md#843-generation-specific-mapping-sourced-from-llm-provider-span-attributes)
 - **Attribute namespace**{#attribute-namespace} — The `openarmature.*` dotted-key namespace for OA span attributes; upstream GenAI semconv names are adopted only once they reach upstream Stable. [observability §5](capabilities/observability.md#5-attribute-namespace)
 - **Correlation ID**{#correlation-id} — A per-invocation, application-supplied identifier that flows across every observability backend as a join key; distinct from the backend-local `invocation_id`. [observability §2](capabilities/observability.md#2-concepts)
 - **Detached trace mode**{#detached-trace-mode} — An opt-in mode where a specific subgraph or fan-out gets its own trace, with the parent's dispatch span carrying an OTel Link to it. [observability §4.4](capabilities/observability.md#44-detached-trace-mode-opt-in)

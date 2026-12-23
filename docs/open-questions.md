@@ -321,13 +321,13 @@ response-side clause.
   reading the description's text. Neither the case behind proposal 0130 nor the
   observability mappings need it so far.
 - **What the failure event carries when the builder or the hook raises.**
-  [still-relevant]: llm-provider §7.1 has an exception from the `reask`
-  builder or the `accept` hook propagate unchanged and end the call.
-  graph-engine §6's typed failure event carries a §7 error category, which
-  such an exception does not have. Whether the event is emitted, and with
-  what category, is unspecified. When the hook raises, the span of the
-  attempt it was judging is open in the same way: that attempt failed in no
-  other way, so it has no category of its own to keep.
+  [resolved-by-0131]: an exception with a §7 category from the `reask`
+  builder or the `accept` hook ends the call with an `LlmFailedEvent` of that
+  category (graph-engine §6), and its `attempts` end with the last dispatched
+  attempt's own record. An attempt the hook raised on, having no failure of
+  its own, carries no error category on its record or span (llm-provider
+  §7.1). An exception without a §7 category emits no failure event. What that
+  leaves open is under 0131 below.
 
 ## retrieval-provider
 
@@ -519,6 +519,35 @@ response-side clause.
   Jina is cap-free), with the caps recorded in `docs/compatibility.md`.
 
 ## observability
+
+### 0131: a retried call's attempts on the record
+
+- **Whether an attempt record should carry the attempt's request settings.**
+  [still-relevant]: graph-engine §6's `attempts` records carry each attempt's
+  outcome and usage, not the settings its request was sent with, such as the
+  temperature a `per_attempt_override` entry set. Each attempt's span already
+  carries its request settings (0126), and the case behind proposal 0131 did
+  not ask for them. They can be added later without breaking a reader.
+- **Whether an attempt record should carry its latency.** [still-relevant]:
+  `LlmCompletionEvent.latency_ms` does not say what it covers under call-level
+  retry, `LlmFailedEvent.latency_ms` covers one attempt, and each attempt's
+  span carries that attempt's duration. A per-attempt latency on the record
+  would put every attempt's latency on the Langfuse Generation's
+  `call_attempts`.
+- **A callback exception without a §7 category.** [still-relevant]: when the
+  `reask` builder or the `accept` hook raises an exception that carries no
+  llm-provider §7 category, often a bug in the caller's own code, graph-engine
+  §6 emits no failure event, so the call has no terminal event. Its Langfuse
+  Generation is missing, and with it the cost of the attempts the call
+  dispatched. The OTel spans keep each attempt's usage. Reporting such a
+  failure on the event would need an event that can carry a failure outside
+  the §7 categories.
+- **A duration sample for a call rejected before sending.** [still-relevant]:
+  observability §11 records no duration sample for a failure raised after a
+  call's last dispatched attempt, because it sent no request. A call the
+  implementation's pre-send validation rejects sends no request either, but
+  §11 still names its `LlmFailedEvent` as the source of a failed call's
+  duration sample. Proposal 0131 settled only the first case.
 
 ### 0126: structured-output failure completeness
 

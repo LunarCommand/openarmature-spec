@@ -65,7 +65,8 @@
 #       `langfuse_bound_provider_detection` (fixture 158),
 #       `llm_strict_native_schema` and `llm_prompt_augmentation_fallback`
 #       (fixture 161). Fixture 022's header defines
-#       `langfuse_token_budget_warning_level`.
+#       `langfuse_token_budget_warning_level`, and fixture 165's header
+#       `token_budget_warning_log_record`.
 #   - Expected output:
 #     * `expected_construction_error` — {category}, a TOP-LEVEL case key (sibling of
 #       `expected:`, like `expected_compile_error`; proposal 0116, fixture 158):

@@ -1,7 +1,7 @@
 # graph-engine §6 + observability §5.5.7 — completion-only scope.
-# LlmCompletionEvent is NOT emitted for failed LLM calls. Failures
-# surface via the llm-provider §7 exception path; the typed event is
-# v1-scoped to completions producing a structured response.
+# LlmCompletionEvent is NOT emitted for failed LLM calls. A failure
+# raises its llm-provider §7 category and emits LlmFailedEvent instead;
+# this event is scoped to completions producing a structured response.
 #
 # The mocked provider returns HTTP 503; the harness derives the
 # provider_unavailable error category from the status code per
