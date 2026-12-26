@@ -15,17 +15,31 @@
 #     implementation's class name, which the spec does not fix, and the token
 #     rejects an empty string, which would leave the event with no failure
 #     information at all under the default posture.
-#   - exception.stacktrace is asserted only as absent. §4.2 makes it a SHOULD,
-#     so no case requires it present.
-#   - Every failing case lets the failure propagate out of the node. Cases 1 to
-#     7 and 9 assert the provider span, and case 8 asserts the node span too.
+#   - Every failing case lets the failure propagate out of the node. Every case
+#     asserts the provider span, and case 8 asserts the node span too.
 #   - The structured-output cases return "zq-marker-167" where the schema wants
 #     an integer. A validator's own message commonly quotes such a value, which
 #     is the text the flag exists to keep out.
-#   - Case 3's filler is a 4-byte character and its cap is 256, so the cut
-#     lands inside a sequence and `utf8_valid` can fail:
-#       marker "…[truncated, 102400 bytes total]" = 34 bytes
-#       N = 256 - 34 = 222; 222 mod 4 = 2, so step 4 backtracks to 220
+#   - Capability, gated with `requires_capability` (conformance-adapter
+#     §5.17):
+#     * `provider_span_exception_stacktrace`: with the flag false, the
+#       implementation attaches `exception.stacktrace` to a provider span's
+#       exception event (§4.2, a SHOULD), and the rendered trace includes the
+#       exception's message. Case 14 asserts the trace is capped and is gated
+#       on it. Case 3 runs the same inputs ungated and asserts everything else.
+#       The absence of the trace under the default posture holds for every
+#       implementation, so those cases are ungated.
+#   - The capped cases (3, 10, 11, 12 and 14) use a 4-byte filler character
+#     and a cap of 256, §5.5.5's minimum, so the cut lands inside a sequence
+#     and `utf8_valid` can fail:
+#       cases 3, 10 and 11: marker "…[truncated, 102400 bytes total]" = 34 bytes
+#         N = 256 - 34 = 222; 222 mod 4 = 2, so step 4 backtracks to 220
+#       case 12: marker "…[truncated, 400 bytes total]" = 31 bytes
+#         N = 256 - 31 = 225; 225 mod 4 = 1, so step 4 backtracks to 224
+#     Case 12 carries its 400-byte message inline because `message_repeat`
+#     does not reach `mock_tool`. Case 14 asserts neither `utf8_valid` nor
+#     `prefix_of_full_serialization`: where the cut lands in a rendered trace,
+#     and the trace's full text, are the implementation's.
 
 cases:
   - name: llm_failure_default_posture_withholds_exception_text
@@ -158,7 +172,7 @@ cases:
       the OTel observer's cap is 256 bytes. exception.message is truncated by
       §5.5.5's algorithm: at most 256 bytes, ending with the marker, valid
       UTF-8, and a prefix of the full message. The status description is the
-      category, so the message appears in no other field.
+      category, not the message. Case 14 covers the stack trace's cap.
     state:
       fields:
         msg: {type: string, default: ""}
@@ -336,6 +350,8 @@ cases:
                   status_description: "TimeoutError"
                   attributes:
                     error.type: "TimeoutError"
+                  attributes_absent:
+                    - openarmature.error.category
                   exception_event:
                     attributes:
                       exception.type: "<any-string>"
@@ -382,6 +398,8 @@ cases:
                   status_description: "TimeoutError"
                   attributes:
                     error.type: "TimeoutError"
+                  attributes_absent:
+                    - openarmature.error.category
                   exception_event:
                     attributes:
                       exception.type: "<any-string>"
@@ -518,4 +536,291 @@ cases:
                     openarmature.llm.attempt_index: 1
                   attributes_absent:
                     - openarmature.error.category
+                  children: []
+
+  - name: embedding_failure_flag_false_message_capped
+    description: |
+      An embedding call fails with a 102,400-byte message, the flag is false
+      and the cap is 256 bytes. The embedding span's exception event carries
+      the message, truncated as in case 3. An implementation that always
+      strips the text on this span, or caps it on the LLM span alone, fails
+      here.
+    state:
+      fields:
+        embedding_response: {type: record, default: null}
+    entry: embed_node
+    nodes:
+      embed_node:
+        calls_embed:
+          input: ["query one"]
+          stores_response_in: embedding_response
+    edges:
+      - {from: embed_node, to: END}
+    initial_state: {}
+    mock_embedding:
+      - status: 503
+        raises:
+          error_type: "server_error"
+          message_repeat: {char: "😀", bytes: 102400}
+    otel_observer:
+      disable_provider_payload: false
+      payload_byte_cap: 256
+    expected_error:
+      category: provider_unavailable
+      raised_from: embed_node
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "embed_node"
+              status: ERROR
+              children:
+                - name: "openarmature.embedding.complete"
+                  status: ERROR
+                  status_description: "provider_unavailable"
+                  attributes:
+                    openarmature.error.category: "provider_unavailable"
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attribute_truncation:
+                      exception.message:
+                        max_bytes: 256
+                        marker_pattern: "…\\[truncated, [0-9]+ bytes total\\]$"
+                        utf8_valid: true
+                        prefix_of_full_serialization: true
+                  children: []
+
+  - name: rerank_failure_flag_false_message_capped
+    description: |
+      A rerank call fails with a 102,400-byte message, the flag is false and
+      the cap is 256 bytes. The rerank span follows the same rule as the
+      embedding span in case 10.
+    state:
+      fields:
+        rerank_response: {type: record, default: null}
+    entry: rerank_node
+    nodes:
+      rerank_node:
+        calls_rerank:
+          query: "paris"
+          documents: ["doc one", "doc two"]
+          stores_response_in: rerank_response
+    edges:
+      - {from: rerank_node, to: END}
+    initial_state: {}
+    mock_rerank:
+      - status: 503
+        raises:
+          error_type: "server_error"
+          message_repeat: {char: "😀", bytes: 102400}
+    otel_observer:
+      disable_provider_payload: false
+      payload_byte_cap: 256
+    expected_error:
+      category: provider_unavailable
+      raised_from: rerank_node
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "rerank_node"
+              status: ERROR
+              children:
+                - name: "openarmature.rerank.complete"
+                  status: ERROR
+                  status_description: "provider_unavailable"
+                  attributes:
+                    openarmature.error.category: "provider_unavailable"
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attribute_truncation:
+                      exception.message:
+                        max_bytes: 256
+                        marker_pattern: "…\\[truncated, [0-9]+ bytes total\\]$"
+                        utf8_valid: true
+                        prefix_of_full_serialization: true
+                  children: []
+
+  - name: tool_failure_flag_false_message_capped
+    description: |
+      A tool raises a 400-byte message, the flag is false and the cap is 256
+      bytes. The tool span's exception event carries the message, truncated as
+      in case 3. Case 7's shorter message is under the default cap and is
+      asserted whole.
+    state:
+      fields:
+        weather: {type: record, default: null}
+    entry: run_tool
+    nodes:
+      run_tool:
+        calls_tool:
+          tool_name: "get_weather"
+          tool_call_id: "call_167l"
+          arguments: {city: "Paris"}
+          mock_tool:
+            raises:
+              error_type: "TimeoutError"
+              message: "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+          stores_result_in: weather
+    edges:
+      - {from: run_tool, to: END}
+    initial_state: {}
+    otel_observer:
+      disable_provider_payload: false
+      payload_byte_cap: 256
+    expected_error:
+      category: node_exception
+      raised_from: run_tool
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "run_tool"
+              status: ERROR
+              children:
+                - name: "openarmature.tool.call"
+                  status: ERROR
+                  status_description: "TimeoutError"
+                  attributes:
+                    error.type: "TimeoutError"
+                  attributes_absent:
+                    - openarmature.error.category
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attribute_truncation:
+                      exception.message:
+                        max_bytes: 256
+                        marker_pattern: "…\\[truncated, [0-9]+ bytes total\\]$"
+                        utf8_valid: true
+                        prefix_of_full_serialization: true
+                  children: []
+
+  - name: langfuse_flag_false_leaves_otel_span_gated
+    description: |
+      Payload is on in Langfuse and the OTel observer runs the default
+      posture. Each observer follows its own flag: the Generation carries the
+      message as error_message, and the LLM span carries neither the message,
+      the stack trace nor the request messages. An implementation that reads
+      one observer's flag for the other, or emits the text when either flag
+      permits it, fails here.
+    state:
+      fields:
+        msg: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          model: gpt-test
+          messages: [{role: user, content: "hello"}]
+          stores_response_in: msg
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 503
+        raises:
+          error_type: "server_error"
+          message: "upstream overloaded while answering: hello"
+    langfuse_observer:
+      disable_provider_payload: false
+    expected_error:
+      category: provider_unavailable
+      raised_from: ask
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "ask"
+              status: ERROR
+              children:
+                - name: "openarmature.llm.complete"
+                  status: ERROR
+                  status_description: "provider_unavailable"
+                  attributes:
+                    openarmature.error.category: "provider_unavailable"
+                  attributes_absent:
+                    - openarmature.llm.input.messages
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attributes_absent:
+                      - exception.message
+                      - exception.stacktrace
+                  children: []
+      langfuse_trace:
+        id: "<uuid-hex>"
+        observations:
+          - type: span
+            name: "ask"
+            children:
+              - type: generation
+                name: "openarmature.llm.complete"
+                level: ERROR
+                statusMessage: "provider_unavailable"
+                input_parses_as_messages:
+                  - {role: user, content: "hello"}
+                output: null
+                metadata:
+                  error_type: "server_error"
+                  error_message: "upstream overloaded while answering: hello"
+                children: []
+
+  - name: llm_failure_flag_false_stack_trace_capped
+    description: |
+      Case 3's failure, for an implementation that attaches a stack trace. The
+      rendered trace repeats the 102,400-byte message, so it is over the cap,
+      and exception.stacktrace is truncated with the marker like the message.
+    state:
+      fields:
+        msg: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          model: gpt-test
+          messages: [{role: user, content: "hello"}]
+          stores_response_in: msg
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 503
+        raises:
+          error_type: "server_error"
+          message_repeat: {char: "😀", bytes: 102400}
+    requires_capability:
+      provider_span_exception_stacktrace: true
+    otel_observer:
+      disable_provider_payload: false
+      payload_byte_cap: 256
+    expected_error:
+      category: provider_unavailable
+      raised_from: ask
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "ask"
+              status: ERROR
+              children:
+                - name: "openarmature.llm.complete"
+                  status: ERROR
+                  status_description: "provider_unavailable"
+                  attributes:
+                    openarmature.error.category: "provider_unavailable"
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attribute_truncation:
+                      exception.stacktrace:
+                        max_bytes: 256
+                        marker_pattern: "…\\[truncated, [0-9]+ bytes total\\]$"
                   children: []

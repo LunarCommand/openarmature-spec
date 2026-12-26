@@ -481,9 +481,9 @@ the stack trace.
 **Failed provider spans.** A failed provider span's status is `ERROR`. Its status description is a
 classification under every posture, and MUST NOT be the exception message. A failed LLM, embedding or
 rerank span MUST carry the error category its attempt failed with (llm-provider §7, retrieval-provider
-§7) as `openarmature.error.category`, and its status description is that category, omitted when the
-span carries none. On a tool span, which has no category (§5.5.12), the description is the span's
-`error.type` value, omitted when the span carries no `error.type`.
+§7) as `openarmature.error.category`. Its status description MUST be that category, and MUST be omitted
+when the span carries none. On a tool span, which has no category (§5.5.12), the description MUST be the
+span's `error.type` value, and MUST be omitted when the span carries no `error.type`.
 
 **Suspended status mapping.** The logical `SUSPENDED` status above is the spec's third-category
 outcome alongside `OK` and `ERROR`. OTel's native status code field has only `UNSET`, `OK`, and
@@ -947,6 +947,8 @@ span unless the span itself is suppressed via `disable_llm_spans`:
   §6). When a `response_schema` was supplied and a request was dispatched (graph-engine §6), it **MUST** be
   set on the LLM provider span; otherwise it **MUST NOT** be set. A classification, not payload: not gated by
   `disable_provider_payload`.
+- `openarmature.error.category`: string. On a failed attempt's span, the llm-provider §7 category the attempt
+  failed with, as §4.2 *Failed provider spans* requires. Not gated by `disable_provider_payload`.
 
 The remainder of §5.5 extends the attribute set across several sub-subsections: input/output
 payload (§5.5.1, default-off), `RuntimeConfig` request parameters under the OpenTelemetry GenAI
@@ -1197,12 +1199,18 @@ below are normative for cross-implementation consistency):
 
     So under the default posture (`true`), neither backend receives a failed provider call's exception
     text when the node body catches the failure. Langfuse carries the error type and category, and the
-    OTel provider span carries the exception type and, where the span has one, the category. The message
-    stays on the typed failure event, whose `error_message` graph-engine §6 makes always present. A
-    caller who wants the message, or a provider failure's stack trace, in a backend sets the flag to
-    `false` on that backend's observer. A failure that leaves the node body can also reach the node
-    span's exception record (§6), which this flag does not govern, even where middleware around the node
-    then catches it.
+    OTel provider span carries the exception type and, where the span has one, the category. A failure
+    that leaves the node body can also reach the node span's exception record (§6), which this flag does
+    not govern, even where middleware around the node then catches it.
+
+    When the call emits a typed failure event, the message of the failure it reports stays there, in the
+    `error_message` that graph-engine §6 makes always present. An attempt that call-level retry follows
+    with another has no failure event of its own. Its exception goes to the retry configuration's
+    `on_retry` callback (llm-provider §7.1).
+
+    A caller who wants the message in a backend sets the flag to `false` on that backend's observer. The
+    stack trace is available only on the OTel side, with the OTel observer's flag `false`: §8.4 does not
+    allow one on a Langfuse observation.
 
 - `disable_genai_semconv: bool`, default `false`. When `true`, the §5.5.2 request-parameter
   attributes and the §5.5.3 response-attribute set are NOT emitted. When `false` (the default),
@@ -1236,13 +1244,13 @@ a large tool result). Emission without bounds would produce spans larger than ty
 and inflate observability storage unbounded.
 
 **Values with no span-attribute source.** Most payload-classified values originate as an `openarmature.*`
-span attribute and reach a backend mapping already truncated (§8.7). Two do not, and for those the cap is
-enforced by the backend mapping that writes the field rather than inherited from an attribute:
+span attribute and reach a backend mapping already truncated (§8.7). Two values that a backend mapping
+writes do not, and for those the mapping enforces the cap itself rather than inheriting it from an attribute:
 
 - the Trace-level **state payload** (`trace.input` / `trace.output`, §8.4.1), whether sourced from the
   serialized state or from a caller-supplied `trace_*_from_state` hook's return value; and
 - a failed observation's **`error_message`** (§5.5.4, §8.4.3, §8.4.5 to §8.4.7), because the OTel surface
-  defines no `error_message` span attribute (§5.5.4).
+  carries the message on the exception event (§4.2), not on a span attribute.
 
 Both are subject to this contract on the same terms as the attributes above: the same configured cap, the
 same default, the same truncation algorithm, and the same marker. A value **MUST NOT** escape the cap merely
@@ -1520,6 +1528,7 @@ attribute.
 | `openarmature.embedding.input_type` | string | The `input_type` request parameter (`"query"` / `"document"`, an extensible string) when the caller supplied one (retrieval-provider §2). Absent when `input_type` was not set (the symmetric default). |
 | `openarmature.embedding.input.strings` | string (JSON-encoded) | The input strings list. Subject to `disable_provider_payload` (§5.5.4) and the §5.5.5 truncation contract — parallel to `openarmature.llm.input.messages`. |
 | `openarmature.embedding.request.extras` | string (JSON-encoded) | The embedding runtime config's extras pass-through bag. Subject to `disable_provider_payload`. |
+| `openarmature.error.category` | string | On a failed call's span, the retrieval-provider §7 category the call failed with, as §4.2 *Failed provider spans* requires. Not gated by `disable_provider_payload`. |
 
 **Stable-only upstream adoption — operation-name attribute deferred.** The upstream OTel GenAI
 semconv `gen_ai.operation.name` attribute (with `"embeddings"` as a documented well-known value)
@@ -1701,6 +1710,7 @@ completion span (`openarmature.llm.complete`) and the embedding span
 | `openarmature.rerank.query` | string | The query string. Subject to `disable_provider_payload` (§5.5.4) and the §5.5.5 truncation contract. |
 | `openarmature.rerank.documents` | string (JSON-encoded list of strings) | The input documents list. Subject to `disable_provider_payload` and the §5.5.5 truncation contract. |
 | `openarmature.rerank.results` | string (JSON-encoded list of records) | The scored results (each record carrying `index` + `relevance_score` + optional `document` echo), sourced from `RerankEvent.output_results` (graph-engine §6). Subject to `disable_provider_payload` and the §5.5.5 truncation contract. |
+| `openarmature.error.category` | string | On a failed call's span, the retrieval-provider §7 category the call failed with, as §4.2 *Failed provider spans* requires. Not gated by `disable_provider_payload`. |
 
 **Operation-name attribute — deferred (no upstream coverage).** The upstream OTel GenAI semconv has
 no rerank operation or attribute coverage — `gen_ai.operation.name` has no rerank-applicable
@@ -2158,7 +2168,8 @@ obligations **track which party controls the provider** (the ownership mode of �
   channel (gated here) or forbidden outright — it cannot silently become an ungated leak. A failed provider
   span's exception text follows the OTel observer's own `disable_provider_payload` (§5.5.4). Where that flag
   withholds it, the message reaches consumers through the typed failure event's `error_message`
-  (graph-engine §6).
+  (graph-engine §6) when that event reports the same failure, and through `on_retry` (llm-provider §7.1)
+  when call-level retry follows the failed attempt with another.
 
   **Out of scope — caller-attached dimensions.** The caller-supplied identity/correlation dimensions and tags
   openarmature carries — `correlation_id`, `session_id`, the promoted `userId`, the trace name, and arbitrary
@@ -2519,9 +2530,11 @@ isolated by construction), and otherwise the typed observer event itself — the
 `caught_exception` record and its `on_caught` callback (pipeline-utilities §6.3), which a caller consumes
 directly. A failed provider span's exception text follows the OTel observer's own
 `disable_provider_payload` (§5.5.4). Where that flag withholds it, the message reaches consumers through
-the typed failure event's `error_message` (graph-engine §6). The rule governs **harvested** content only: the
-§6-exempt caller-**attached** dimensions (`correlation_id` / `session_id` / `userId` / caller metadata) stay
-governed by the harvest-vs-attach exemption (§3.4, §6), not by this rule. No §8.4.x table defines a Langfuse rendering for the
+the typed failure event's `error_message` (graph-engine §6) when that event reports the same failure, and
+through `on_retry` (llm-provider §7.1) when call-level retry follows the failed attempt with another. The rule
+governs **harvested** content only: the §6-exempt caller-**attached** dimensions (`correlation_id` /
+`session_id` / `userId` / caller metadata) stay governed by the harvest-vs-attach exemption (§3.4, §6), not by
+this rule. No §8.4.x table defines a Langfuse rendering for the
 failure-isolation event at all, so its caller-supplied `event_name` is not so much exempted here as
 unspecified: an implementation rendering that event to Langfuse is emitting something these tables never
 defined. The §6 payload-leak
@@ -3708,4 +3721,4 @@ values are stated to be strings so the rule does not silently reach a structured
 - §3.4 reserves `cache_breakpoints`. §5.5.3.1's cache-creation attribute is populated whenever the provider reports a cache-write count, and the new `openarmature.llm.cache_creation.long_ttl.input_tokens` carries the writes made with the `long` lifetime class. New §5.5.16 puts the caller's prompt-cache settings and the locators of its cache breakpoint markers on the LLM provider span, ungated by `disable_provider_payload` and `disable_genai_semconv`, and §5.5.7's typed event carries both. §8.4.3 sends the Generation's usage as `usageDetails`, never the deprecated `usage`, with cache reads and writes as their own keys (`input_cache_read`, `input_cache_creation`, `input_cache_creation_1h`) and `input` net of them, while `total` stays the provider's total; it maps the cache settings to `modelParameters` and the locators to `metadata.cache_breakpoints`. §8.2, §8.7 and §8.10 name `usageDetails` in place of `usage`, by [proposal 0129](../../proposals/0129-llm-provider-prompt-caching.md)
 - §8.4.3 *Usage keys*: the short rate is the price of an OpenAI call that asks for the `long` class, because llm-provider §8.1.1 sends no lifetime for that class and the call's writes get OpenAI's 30-minute lifetime. The usage keys a Generation sends do not change, by [proposal 0134](../../proposals/0134-llm-provider-openai-cache-breakpoint-lifetime.md)
 - §5.5 defines `openarmature.llm.retry_reason` (`transient`, `reask` or `structured_output_invalid`), which MUST be set from attempt 1 on and MUST NOT be set on attempt 0, never gated, and the `structured_output.path` rule says "dispatched". §5.5.15: under call-level retry each attempt's span evaluates `openarmature.llm.token_budget.exceeded` from its own usage, taken from the terminal event for the attempt that event reports and from the implementation's record for every other, while the WARNING record, the Langfuse WARNING level and flag, and the §11.2 token-budget instruments come once per call from the terminal event. §7's token-budget WARNING record carries `openarmature.llm.attempt_index` and, from attempt 1, `openarmature.llm.retry_reason`. §8.4.3: a Generation's `usageDetails` sums every attempt the call dispatched, and `metadata.call_attempts` carries the attempt summary, ungated, when the call made more than one attempt, each record with all five keys; §8.7 lists it among the fields the payload flag leaves alone, and the Generation's `output` and `finish_reason` come from the terminal event. §3.4 reserves `call_attempts`. §11: a failure raised after the last dispatched attempt, such as an empty re-ask pair or an exception from the `reask` builder or `accept` hook, sent no request and records no duration sample, and §11's sources name the terminal event for the attempt it reports and the implementation's record for every other. New fixtures 164 to 166, and 028 gains a case, by [proposal 0131](../../proposals/0131-observability-retry-attempts.md)
-- §4.2: on a provider span (LLM, embedding, rerank or tool), `disable_provider_payload` governs the exception event's message and stack trace, and a new *Failed provider spans* paragraph makes the status description a classification under every posture: the error category the span MUST carry as `openarmature.error.category`, or the tool span's `error.type`. §5.5.4 replaces its "Langfuse-side only" paragraph: with the flag `true`, a provider span's exception event carries `exception.type` and neither `exception.message` nor `exception.stacktrace`, and graph-mechanism spans stay outside the flag. §5.5.5 caps the text the flag permits, §5.5.11's `error.type` row follows, and §6 and §8.4 name the typed failure event's `error_message` as the surface that owns text the flag withholds, by [proposal 0132](../../proposals/0132-observability-provider-span-exception-text.md)
+- §4.2: on a provider span (LLM, embedding, rerank or tool), `disable_provider_payload` governs the exception event's message and stack trace, and a new *Failed provider spans* paragraph makes the status description a classification under every posture: the error category the span MUST carry as `openarmature.error.category`, or the tool span's `error.type`. §5.5.4 replaces its "Langfuse-side only" paragraph: with the flag `true`, a provider span's exception event carries `exception.type` and neither `exception.message` nor `exception.stacktrace`, and graph-mechanism spans stay outside the flag. §5.5.5 caps the text the flag permits, and scopes its two values with no span-attribute source to those a backend mapping writes. §5.5, §5.5.8 and §5.5.13 list `openarmature.error.category`, and §5.5.11's `error.type` row follows. §6 and §8.4 name the surfaces that own a message the flag withholds: the typed failure event's `error_message` for the failure it reports, and `on_retry` for an attempt a retry follows, by [proposal 0132](../../proposals/0132-observability-provider-span-exception-text.md)

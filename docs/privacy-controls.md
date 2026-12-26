@@ -38,8 +38,9 @@ the invariant can lower it further.
 [§5.5.4](capabilities/observability.md#554-opt-out-flags) defines three flags on the OpenTelemetry observer.
 Two of them, `disable_llm_spans` and `disable_provider_payload`, exist **twice**: the Langfuse observer carries
 its own copy, set independently, because the two backends make their own emission decisions from the same
-source event. So `disable_provider_payload` on the OpenTelemetry observer governs span attributes, while the
-Langfuse observer's copy governs Langfuse fields, including the failed-call error message.
+source event. So the OpenTelemetry observer's `disable_provider_payload` governs the payload span attributes
+and the exception text on provider spans, while the Langfuse observer's copy governs Langfuse fields,
+including `error_message`.
 `disable_genai_semconv` is the exception: §8.9 makes it meaningful only to the OpenTelemetry observer, since
 the GenAI semantic conventions have no Langfuse-side equivalent. The state knob
 and its two hooks are Langfuse-only
@@ -91,7 +92,7 @@ Not everything OpenArmature writes is developer-controllable, and the reasons di
 |---|---|---|
 | Provider payload | yes | `disable_provider_payload`. Also drives the invariant's construction-time raise or suppress. |
 | Trace state payload | yes | `disable_state_payload`, or a supplied hook. Suppression forces the minimal stub. |
-| A failed call's exception text (`error_message`) | yes | Each observer's own `disable_provider_payload` covers it, so the default posture withholds it from both backends: `error_message` in Langfuse, and the message and stack trace on the OpenTelemetry provider span (see *Exception text on the OpenTelemetry side* below, which also covers the node span). When a flag permits the text, that observer's own payload byte cap applies (§5.5.5 / §8.7). A `structured_output_invalid` message lists every violation the content commits (llm-provider §7), so it can be long. It should not quote values from the content, but the spec does not forbid it. The typed failure event always carries the message. |
+| A failed call's exception text (`error_message`) | yes | Each observer's own `disable_provider_payload` covers it, so the default posture withholds it from both backends: `error_message` in Langfuse, and the message and stack trace on the OpenTelemetry provider span (see *Exception text on the OpenTelemetry side* below, which also covers the node span). When a flag permits the text, that observer's own payload byte cap applies (§5.5.5 / §8.7). A `structured_output_invalid` message lists every violation the content commits (llm-provider §7), so it can be long. It should not quote values from the content, but the spec does not forbid it. The typed failure event carries the message of the failure a call reports. |
 | A failed call's `error_type` | no, by design | A classification token (a vendor code or exception class name), not harvested text, so no flag withholds it. It is an optional field: where the provider supplies no type it may legitimately be absent. Where it is present it is the only failure discriminator on a Tool observation, which has no error category. |
 | The error **category** (`level` / `statusMessage`) | not applicable | Not payload. Retained even where the message beside it is omitted. |
 | Caller-attached dimensions: `correlation_id`, `session_id`, the promoted `userId`, trace name, caller metadata | not applicable | Exempt by design. The caller attached these deliberately as observability dimensions and owns their content; they are cross-backend join keys, so the framework must not suppress or refuse on account of them. |
@@ -120,9 +121,11 @@ tool span ([§4.2](capabilities/observability.md#42-status-mapping)).
 
 So with payload on in Langfuse and off on the OpenTelemetry observer, a failed provider call puts no
 exception text on its OpenTelemetry span. The message is still on the typed failure event, as
-`error_message`, where an observer of your own can read it. To see it in the OpenTelemetry backend,
-set the flag to `False` on that observer. That turns on the payload attributes there too, and the
-message and stack trace are then capped like other payload.
+`error_message`, where an observer of your own can read it. An attempt that a call-level retry follows
+with another has no failure event of its own. Its exception goes to the retry configuration's `on_retry`
+callback. To see the message in the OpenTelemetry backend, set the flag to `False` on that observer. That
+turns on the payload attributes there too, and the message and stack trace are then capped like other
+payload.
 
 The flag does not reach any other span. A node, subgraph or invocation span records its exception in
 full. When a provider failure leaves the node body, that record can carry the provider error's

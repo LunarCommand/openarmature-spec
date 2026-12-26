@@ -10,7 +10,7 @@ a per-emission rule keyed on provider isolation, which left it emitted regardles
 excluded the LLM Generation entirely. Proposal 0118 adds the failed Generation and moves the whole harvested
 error message under the payload flag, collapsing two rules into one: payload off means classifications only.
 
-**Why the LLM case forced it.** A `structured_output_invalid` failure's exception message commonly quotes the
+**Why the LLM case forced it.** A `structured_output_invalid` failure's exception message can quote the
 model output that failed validation, and a provider 4xx can quote the request. Under the old arrangement a
 caller could set `disable_provider_payload: true`, watch `generation.output` disappear as promised, and still
 receive that same text inside `metadata.error_message` on a fully isolated provider, with no lever to stop it.
