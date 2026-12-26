@@ -135,6 +135,15 @@ the *de-facto-standard carve-out* + *post-adoption retention* rules):
   attributes (`gen_ai.request.model` / `gen_ai.system` core-direct, the latter retained;
   `gen_ai.operation.name` / `gen_ai.token.type` peripheral → `openarmature.gen_ai.*`; `error.type`
   Stable-direct).
+- **Exceptions on spans: core attributes, used directly (verified for proposal 0132).** A failed span's
+  exception event (observability §4.2) uses the core `exception.type`, `exception.message` and
+  `exception.stacktrace` attributes, all Stable. Verified 2026-12-22: `exception.message` is required only
+  when `exception.type` is not set, so the event a provider span records with the payload flag on, which
+  carries only the type, conforms. `exception.stacktrace` is Recommended. Upstream marks the span-event
+  form Deprecated in favor of exceptions recorded as log records, but emitting span events stays the
+  default, and `OTEL_SEMCONV_EXCEPTION_SIGNAL_OPT_IN` opts in to log records. OA keeps the span event.
+  Moving to log records would take a proposal, and the payload gate would then apply to the log record's
+  exception attributes.
 
 ### LLM provider APIs (OpenAI / Anthropic / Google Gemini)
 

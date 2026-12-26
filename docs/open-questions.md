@@ -520,6 +520,15 @@ response-side clause.
 
 ## observability
 
+### 0132: provider-span exception text under the payload flag
+
+- **Whether the typed failure event should carry a stack trace.** [still-relevant]:
+  with `disable_provider_payload` on, a provider span's exception event drops
+  its stack trace, and the typed failure event carries the message but no trace.
+  So a provider failure the node body catches has no surface that carries its
+  stack trace under the default posture. Nobody has asked for one, and the flag
+  can be turned off on the OTel observer.
+
 ### 0131: a retried call's attempts on the record
 
 - **Whether an attempt record should carry the attempt's request settings.**
@@ -1317,8 +1326,9 @@ These are the questions the 0127 audit found. The capability questions are left 
 
 - **A narrower control for callers who triage failures in Langfuse alone.** `disable_provider_payload` now
   withholds a failed observation's `error_message` along with the request and response payload. A caller who
-  wants the exception text but not the transcript has no way to say so, and reads failure detail from their
-  OTel backend instead. Whether to offer a narrower control is left open rather than pre-empted.
+  wants the exception text but not the transcript has no way to say so, and reads failure detail from the
+  typed failure event's `error_message` instead, since 0132 withholds it from the OTel provider span by
+  default too. Whether to offer a narrower control is left open rather than pre-empted.
   `[candidate-for-new-proposal]`
 - **The standing register for newly harvested Langfuse fields.** §8.4's exhaustive-mapping rule means a
   harvested field is either mapped (and gated) or forbidden. Any future capability wanting to surface a new

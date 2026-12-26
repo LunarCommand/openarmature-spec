@@ -1,0 +1,521 @@
+# observability §4.2 / §5.5.4 / §5.5.5 (proposal 0132): exception text on a
+# failed OTel provider span.
+#
+# With disable_provider_payload true (the default), the exception event on an
+# LLM, embedding, rerank or tool span carries exception.type and neither
+# exception.message nor exception.stacktrace. With the flag false it carries
+# the message, capped per §5.5.5. The span's status description is a
+# classification under both: the error category, or the tool span's error.type.
+# A node span is outside the flag and records its exception in full.
+#
+# Conventions:
+#   - `exception_event` (conformance-adapter §5.8) checks the attributes of
+#     every exception event on the span.
+#   - exception.type is asserted as `<any-string>`. Its value is the
+#     implementation's class name, which the spec does not fix, and the token
+#     rejects an empty string, which would leave the event with no failure
+#     information at all under the default posture.
+#   - exception.stacktrace is asserted only as absent. §4.2 makes it a SHOULD,
+#     so no case requires it present.
+#   - Every failing case lets the failure propagate out of the node. Cases 1 to
+#     7 and 9 assert the provider span, and case 8 asserts the node span too.
+#   - The structured-output cases return "zq-marker-167" where the schema wants
+#     an integer. A validator's own message commonly quotes such a value, which
+#     is the text the flag exists to keep out.
+#   - Case 3's filler is a 4-byte character and its cap is 256, so the cut
+#     lands inside a sequence and `utf8_valid` can fail:
+#       marker "…[truncated, 102400 bytes total]" = 34 bytes
+#       N = 256 - 34 = 222; 222 mod 4 = 2, so step 4 backtracks to 220
+
+cases:
+  - name: llm_failure_default_posture_withholds_exception_text
+    description: |
+      The reply parses and fails the schema's integer check, so complete()
+      raises structured_output_invalid. The observer runs the default posture.
+      The LLM span is ERROR, the category is both its status description and
+      openarmature.error.category, and its exception event carries the
+      exception type without the message or the stack trace. The output
+      attribute stays absent too.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          model: gpt-test
+          messages: [{role: user, content: "Generate a person record."}]
+          stores_response_in: answer
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-167a
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Alice","age":"zq-marker-167"}'}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 12, total_tokens: 32}
+    expected_error:
+      category: structured_output_invalid
+      raised_from: ask
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "ask"
+              status: ERROR
+              children:
+                - name: "openarmature.llm.complete"
+                  status: ERROR
+                  status_description: "structured_output_invalid"
+                  attributes:
+                    openarmature.error.category: "structured_output_invalid"
+                  attributes_absent:
+                    - openarmature.llm.output.content
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attributes_absent:
+                      - exception.message
+                      - exception.stacktrace
+                  children: []
+
+  - name: llm_failure_flag_false_carries_message
+    description: |
+      Case 1's failure with disable_provider_payload false on the OTel
+      observer. The exception event carries the message beside the type. The
+      status description is still the category, not the message.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          model: gpt-test
+          messages: [{role: user, content: "Generate a person record."}]
+          stores_response_in: answer
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-167b
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Alice","age":"zq-marker-167"}'}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 12, total_tokens: 32}
+    otel_observer:
+      disable_provider_payload: false
+    expected_error:
+      category: structured_output_invalid
+      raised_from: ask
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "ask"
+              status: ERROR
+              children:
+                - name: "openarmature.llm.complete"
+                  status: ERROR
+                  status_description: "structured_output_invalid"
+                  attributes:
+                    openarmature.error.category: "structured_output_invalid"
+                    openarmature.llm.output.content: '{"name":"Alice","age":"zq-marker-167"}'
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                      exception.message: "<any-string>"
+                  children: []
+
+  - name: llm_failure_flag_false_message_capped
+    description: |
+      The provider fails with a 102,400-byte message, the flag is false and
+      the OTel observer's cap is 256 bytes. exception.message is truncated by
+      §5.5.5's algorithm: at most 256 bytes, ending with the marker, valid
+      UTF-8, and a prefix of the full message. The status description is the
+      category, so the message appears in no other field.
+    state:
+      fields:
+        msg: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          model: gpt-test
+          messages: [{role: user, content: "hello"}]
+          stores_response_in: msg
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 503
+        raises:
+          error_type: "server_error"
+          message_repeat: {char: "😀", bytes: 102400}
+    otel_observer:
+      disable_provider_payload: false
+      payload_byte_cap: 256
+    expected_error:
+      category: provider_unavailable
+      raised_from: ask
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "ask"
+              status: ERROR
+              children:
+                - name: "openarmature.llm.complete"
+                  status: ERROR
+                  status_description: "provider_unavailable"
+                  attributes:
+                    openarmature.error.category: "provider_unavailable"
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attribute_truncation:
+                      exception.message:
+                        max_bytes: 256
+                        marker_pattern: "…\\[truncated, [0-9]+ bytes total\\]$"
+                        utf8_valid: true
+                        prefix_of_full_serialization: true
+                  children: []
+
+  - name: embedding_failure_default_posture_withholds_exception_text
+    description: |
+      An embedding call fails under the default posture. The embedding span is
+      ERROR and follows the LLM span's rule: the category is the status
+      description and openarmature.error.category, and the exception event
+      carries only the type.
+    state:
+      fields:
+        embedding_response: {type: record, default: null}
+    entry: embed_node
+    nodes:
+      embed_node:
+        calls_embed:
+          input: ["query one"]
+          stores_response_in: embedding_response
+    edges:
+      - {from: embed_node, to: END}
+    initial_state: {}
+    mock_embedding:
+      - status: 503
+        raises:
+          error_type: "server_error"
+          message: "embedding backend overloaded while embedding: query one"
+    expected_error:
+      category: provider_unavailable
+      raised_from: embed_node
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "embed_node"
+              status: ERROR
+              children:
+                - name: "openarmature.embedding.complete"
+                  status: ERROR
+                  status_description: "provider_unavailable"
+                  attributes:
+                    openarmature.error.category: "provider_unavailable"
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attributes_absent:
+                      - exception.message
+                      - exception.stacktrace
+                  children: []
+
+  - name: rerank_failure_default_posture_withholds_exception_text
+    description: |
+      A rerank call fails under the default posture. The rerank span follows
+      the same rule as the embedding span in case 4.
+    state:
+      fields:
+        rerank_response: {type: record, default: null}
+    entry: rerank_node
+    nodes:
+      rerank_node:
+        calls_rerank:
+          query: "paris"
+          documents: ["doc one", "doc two"]
+          stores_response_in: rerank_response
+    edges:
+      - {from: rerank_node, to: END}
+    initial_state: {}
+    mock_rerank:
+      - status: 503
+        raises:
+          error_type: "server_error"
+          message: "rerank backend overloaded while ranking: paris"
+    expected_error:
+      category: provider_unavailable
+      raised_from: rerank_node
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "rerank_node"
+              status: ERROR
+              children:
+                - name: "openarmature.rerank.complete"
+                  status: ERROR
+                  status_description: "provider_unavailable"
+                  attributes:
+                    openarmature.error.category: "provider_unavailable"
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attributes_absent:
+                      - exception.message
+                      - exception.stacktrace
+                  children: []
+
+  - name: tool_failure_default_posture_withholds_exception_text
+    description: |
+      A tool raises under the default posture. The tool span has no category
+      (§5.5.12), so its status description is its error.type value, and its
+      exception event carries only the type.
+    state:
+      fields:
+        weather: {type: record, default: null}
+    entry: run_tool
+    nodes:
+      run_tool:
+        calls_tool:
+          tool_name: "get_weather"
+          tool_call_id: "call_167f"
+          arguments: {city: "Paris"}
+          mock_tool: {raises: {error_type: "TimeoutError", message: "tool timed out for Paris"}}
+          stores_result_in: weather
+    edges:
+      - {from: run_tool, to: END}
+    initial_state: {}
+    expected_error:
+      category: node_exception
+      raised_from: run_tool
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "run_tool"
+              status: ERROR
+              children:
+                - name: "openarmature.tool.call"
+                  status: ERROR
+                  status_description: "TimeoutError"
+                  attributes:
+                    error.type: "TimeoutError"
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attributes_absent:
+                      - exception.message
+                      - exception.stacktrace
+                  children: []
+
+  - name: tool_failure_flag_false_carries_message
+    description: |
+      Case 6's failure with disable_provider_payload false. The exception event
+      carries the tool's message, and the status description is still the
+      error.type value rather than the message.
+    state:
+      fields:
+        weather: {type: record, default: null}
+    entry: run_tool
+    nodes:
+      run_tool:
+        calls_tool:
+          tool_name: "get_weather"
+          tool_call_id: "call_167g"
+          arguments: {city: "Paris"}
+          mock_tool: {raises: {error_type: "TimeoutError", message: "tool timed out for Paris"}}
+          stores_result_in: weather
+    edges:
+      - {from: run_tool, to: END}
+    initial_state: {}
+    otel_observer:
+      disable_provider_payload: false
+    expected_error:
+      category: node_exception
+      raised_from: run_tool
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "run_tool"
+              status: ERROR
+              children:
+                - name: "openarmature.tool.call"
+                  status: ERROR
+                  status_description: "TimeoutError"
+                  attributes:
+                    error.type: "TimeoutError"
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                      exception.message: "tool timed out for Paris"
+                  children: []
+
+  - name: node_span_keeps_exception_message_under_default_posture
+    description: |
+      A provider failure propagates out of its node under the default posture.
+      The node span is a graph-mechanism span, so the flag does not reach it:
+      its exception event carries the type and the message. The LLM span under
+      it drops the message and the stack trace.
+    state:
+      fields:
+        msg: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          model: gpt-test
+          messages: [{role: user, content: "hello"}]
+          stores_response_in: msg
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 503
+        raises:
+          error_type: "server_error"
+          message: "upstream overloaded while answering: hello"
+    expected_error:
+      category: provider_unavailable
+      raised_from: ask
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: ERROR
+          children:
+            - name: "ask"
+              status: ERROR
+              exception_event:
+                attributes:
+                  exception.type: "<any-string>"
+                  exception.message: "<any-string>"
+              children:
+                - name: "openarmature.llm.complete"
+                  status: ERROR
+                  status_description: "provider_unavailable"
+                  attributes:
+                    openarmature.error.category: "provider_unavailable"
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attributes_absent:
+                      - exception.message
+                      - exception.stacktrace
+                  children: []
+
+  - name: reasked_attempt_span_withholds_exception_text
+    description: |
+      Attempt 0's content fails the schema and the re-ask's attempt 1
+      succeeds, under the default posture. The call and the node succeed, and
+      attempt 0's span is still a failed provider span: ERROR with its own
+      category, and an exception event carrying only the type. Attempt 1's
+      span is OK, carries no category and records no exception.
+    state:
+      fields:
+        answer: {type: string, default: ""}
+    entry: ask
+    nodes:
+      ask:
+        calls_llm:
+          model: gpt-test
+          messages: [{role: user, content: "Generate a person record."}]
+          stores_response_in: answer
+          retry:
+            max_attempts: 2
+            backoff: {type: deterministic, seconds: 0}
+            reask: {template: "Return the full JSON object."}
+          response_schema:
+            type: object
+            properties:
+              name: {type: string}
+              age: {type: integer}
+            required: [name, age]
+            additionalProperties: false
+    edges:
+      - {from: ask, to: END}
+    initial_state: {}
+    mock_llm:
+      - status: 200
+        body:
+          id: cc-167i-0
+          object: chat.completion
+          created: 1700000000
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Alice","age":"zq-marker-167"}'}, finish_reason: stop}
+          usage: {prompt_tokens: 20, completion_tokens: 12, total_tokens: 32}
+      - status: 200
+        body:
+          id: cc-167i-1
+          object: chat.completion
+          created: 1700000001
+          model: gpt-test
+          choices:
+            - {index: 0, message: {role: assistant, content: '{"name":"Alice","age":30}'}, finish_reason: stop}
+          usage: {prompt_tokens: 46, completion_tokens: 9, total_tokens: 55}
+    expected:
+      span_tree:
+        - name: "openarmature.invocation"
+          status: OK
+          children:
+            - name: "ask"
+              status: OK
+              children:
+                - name: "openarmature.llm.complete"
+                  status: ERROR
+                  status_description: "structured_output_invalid"
+                  attributes:
+                    openarmature.llm.attempt_index: 0
+                    openarmature.error.category: "structured_output_invalid"
+                  exception_event:
+                    attributes:
+                      exception.type: "<any-string>"
+                    attributes_absent:
+                      - exception.message
+                      - exception.stacktrace
+                  children: []
+                - name: "openarmature.llm.complete"
+                  status: OK
+                  exception_recorded: false
+                  attributes:
+                    openarmature.llm.attempt_index: 1
+                  attributes_absent:
+                    - openarmature.error.category
+                  children: []

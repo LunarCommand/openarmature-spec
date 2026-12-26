@@ -4,6 +4,28 @@ All notable changes to the OpenArmature specification are documented in this fil
 
 The format is adapted from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) — subsection labels render as bold paragraphs (rather than H3) to keep the rendered docs-site right-rail TOC focused on releases, and there is no `[Unreleased]` section since the spec tags after every acceptance PR. The spec follows [Semantic Versioning](https://semver.org/).
 
+## [0.126.0] - 2026-12-25
+
+**Added**
+
+- conformance-adapter §5.8's span entries gain **`exception_event`** ([proposal 0132](proposals/0132-observability-provider-span-exception-text.md)). It asserts that the span carries at least one OTel exception event and checks the attributes of every one of them with the span entry's own `attributes`, `attributes_absent`, `attributes_present` and `attribute_truncation` keys. `exception_recorded` checks only that an event exists, so it cannot tell a gated event from an ungated one.
+- Fixtures: observability **167**. Nine cases cover the LLM, embedding, rerank and tool spans under the default posture, the flag `false`, the cap, a node span the flag does not reach, and a failed attempt whose re-ask succeeds.
+
+**Changed**
+
+- **`disable_provider_payload` covers the exception text on OTel provider spans** (observability §4.2, §5.5.4). With the flag `true`, the default, the exception event on a failed LLM, embedding, rerank or tool span carries `exception.type` and neither `exception.message` nor `exception.stacktrace`. That includes each attempt's span under call-level retry. The message can quote the model's output, and until now it reached the OTel backend whatever the flag said. The flag does not reach a node, subgraph or invocation span, which records the application's own exception in full.
+- **A failed provider span's status description is a classification** (observability §4.2), whatever the flag says, and MUST NOT be the exception message. A failed LLM, embedding or rerank span MUST carry its attempt's error category as `openarmature.error.category`, and that category is the description. A tool span, which has no category, takes its `error.type` value.
+- **A message or stack trace the flag permits is capped** (observability §5.5.5). The OTel observer applies its own payload byte cap to each as it writes the exception event.
+- **Text the flag withholds stays on the typed failure event** (observability §6, §8.4). Its `error_message` is the surface that owns a failed provider span's message, where a caller can read it.
+- **A `structured_output_invalid` description SHOULD NOT quote values from the content** (llm-provider §7). A violation's location and constraint identify it, and `output_content` carries the content.
+- Fixture 124's default-posture case and both of fixture 131's cases assert that the exception event carries its type without the message or the stack trace.
+- `docs/privacy-controls.md` describes the flag's new reach. It keeps the span-processor advice for the exceptions node, subgraph and invocation spans record.
+
+**Notes**
+
+- **MINOR.** Four changes are visible to existing callers. Under the default posture a failed provider span's exception event loses its message and stack trace. To read them in the OTel backend, set the flag to `false` on the OTel observer, which also emits the payload attributes there. A tool span's status description is its `error.type` value, where an implementation wrote the message there. With the flag `false`, a long message or stack trace on a provider span is truncated at the cap. A failed embedding or rerank span gains `openarmature.error.category` where an implementation did not write it. An implementation that records the exception through an SDK helper, which renders the message and stack trace itself, has to write the event's attributes directly. llm-provider, observability and conformance-adapter `Latest` move to 0.126.0.
+- OTel's exception conventions were checked on 2026-12-22, and `docs/compatibility.md` records the result: `exception.message` is required only when `exception.type` is absent, so an event that carries only the type conforms. One question stays open in `docs/open-questions.md`: whether the typed failure event should carry a stack trace.
+
 ## [0.125.0] - 2026-12-22
 
 **Added**

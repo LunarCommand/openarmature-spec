@@ -1,9 +1,9 @@
 # 0132: Provider-Span Exception Text Under the Payload Flag
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-12-13
-- **Accepted:** YYYY-MM-DD (filled in on acceptance)
+- **Accepted:** 2026-12-25
 - **Targets:**
   - spec/observability/spec.md: modifies §4.2 (on a provider span, `disable_provider_payload` governs the
     exception event's message and stack trace; a failed provider span's status description is a
@@ -17,7 +17,7 @@
   - spec/llm-provider/spec.md: modifies §7 (a `structured_output_invalid` description the implementation
     writes SHOULD NOT quote values from the content).
   - spec/conformance-adapter/spec.md: modifies §5.8 (a span entry's `exception_event` sub-key).
-- **Related:** 0059, 0063, 0118, 0126, 0130
+- **Related:** 0059, 0063, 0118, 0126, 0130, 0131
 
 ## Summary
 
@@ -73,12 +73,15 @@ The paragraph quoted above, the last of the flag's 0118 paragraphs, is replaced:
 > as a node, subgraph or invocation span, records the application's own exception under §4.2.
 >
 > So under the default posture (`true`), neither backend receives a failed provider call's exception text
-> when its node catches the failure. Langfuse carries the error type and category, and the OTel provider span
-> carries the exception type and, where the span has one, the category. The message stays on the typed
+> when the node body catches the failure. Langfuse carries the error type and category, and the OTel provider
+> span carries the exception type and, where the span has one, the category. The message stays on the typed
 > failure event, whose `error_message` graph-engine §6 makes always present. A caller who wants the message,
 > or a provider failure's stack trace, in a backend sets the flag to `false` on that backend's observer. A
-> failure that propagates out of its node also reaches the node span's exception record (§6), which this flag
-> does not govern.
+> failure that leaves the node body can also reach the node span's exception record (§6), which this flag
+> does not govern, even where middleware around the node then catches it.
+
+The last sentence says "can" because the spec does not settle what a node span records when middleware, such
+as failure isolation, catches a failure the node body raised.
 
 The default stays `true`. One flag then means the same thing on both backends, and the two observers'
 defaults agree, since Langfuse already withholds the message by default.
@@ -99,10 +102,16 @@ that carries only the type is valid.
 A new paragraph follows it:
 
 > **Failed provider spans.** A failed provider span's status is `ERROR`. Its status description is a
-> classification, never the exception message, under every posture. On an LLM, embedding or rerank span it is
-> the call's error category (llm-provider §7, retrieval-provider §7), which the span also carries as
-> `openarmature.error.category`. On a tool span, which has no category (§5.5.12), it is the span's
-> `error.type` value, and it is omitted when the span carries no `error.type`.
+> classification under every posture, and MUST NOT be the exception message. A failed LLM, embedding or
+> rerank span MUST carry the error category its attempt failed with (llm-provider §7, retrieval-provider §7)
+> as `openarmature.error.category`, and its status description is that category, omitted when the span
+> carries none. On a tool span, which has no category (§5.5.12), the description is the span's `error.type`
+> value, omitted when the span carries no `error.type`.
+
+The category is the attempt's, not the call's: under call-level retry each attempt's span carries its own
+(llm-provider §7.1). An attempt whose content validated before the `accept` hook raised had no failure of its
+own, and its span carries no category. The rule for an omitted description covers that span if an
+implementation marks it `ERROR`, and does not say whether it should.
 
 For the LLM span this writes down what fixtures 124 and 131 already assert: the category as both the status
 description and `openarmature.error.category`. The text has not said so for any provider span. Embedding and
@@ -143,7 +152,7 @@ error propagates, and otherwise the typed observer event. Each gains one sentenc
 > (§5.5.4). Where that flag withholds it, the message reaches consumers through the typed failure event's
 > `error_message` (graph-engine §6).
 
-With both observers' flags on and the node catching the failure, the message reaches neither backend. The
+With both observers' flags on and the node body catching the failure, the message reaches neither backend. The
 typed failure event still carries it, so a caller can read it there, log it, or turn the flag off on the
 observer whose backend should carry it.
 
@@ -162,8 +171,9 @@ It doesn't replace the gate: a provider error that quotes the request,
 or a tool's own exception text, is outside it. It is a SHOULD because content that isn't well-formed JSON is
 described by what made it malformed, and a description of that can name the offending token.
 
-The rule covers descriptions the implementation writes. If 0130 is accepted, a rejection from its `accept`
-hook carries the caller's own description, which this rule does not reach.
+The rule covers descriptions the implementation writes. A rejection from the `accept` hook (0130) carries the
+caller's own description, and an exception the hook or the `reask` builder raises carries the caller's own
+message. This rule reaches neither.
 
 ### conformance-adapter §5.8: an `exception_event` sub-key
 
@@ -182,35 +192,41 @@ processor for exception events on graph-mechanism spans.
 
 ## Conformance test impact
 
-Fixtures are written at acceptance. Numbers are assigned then.
+**New, observability 167** (`otel-provider-span-exception-text`), nine cases:
 
-**New, observability (one fixture):**
-
-- The default posture: a structured-output failure whose reply carries a marker value, caught by the node. The
-  LLM span is `ERROR` with the category as its status description, and its `exception_event` carries
-  `exception.type` without `exception.message` or `exception.stacktrace`.
+- The default posture: a structured-output failure whose reply carries a marker value. The LLM span is `ERROR`
+  with the category as its status description and as `openarmature.error.category`, and its `exception_event`
+  carries `exception.type` without `exception.message` or `exception.stacktrace`.
 - The same failure with `disable_provider_payload: false`: `exception.message` is present.
 - The flag `false` and a provider failure whose message exceeds a configured 256-byte cap: `exception.message`
   is truncated with the marker.
 - An embedding failure and a rerank failure under the default posture: the exception type is present, the
-  message and stack trace are absent, and the status description is the category.
+  message and stack trace are absent, and the category is the status description and
+  `openarmature.error.category`.
 - A tool failure under the default posture and with the flag `false`: the status description is the
   `error.type` value under both, and the event's message is absent, then present.
-- A provider failure that propagates out of its node, under the default posture: the node span's exception
-  event keeps `exception.message`, since the flag does not reach graph-mechanism spans.
+- A provider failure under the default posture, asserting both spans it reaches: the node span's exception
+  event keeps `exception.message`, since the flag does not reach graph-mechanism spans, and the LLM span's
+  drops it.
+- A call whose first attempt fails and whose re-ask succeeds, under the default posture: attempt 0's span is
+  `ERROR` with its own category and a gated exception event, and attempt 1's span records no exception.
 
-**Changed:** fixture 124's default-posture case, and fixture 131's cases that run the default posture, gain an
-`exception_event` asserting the message and stack trace absent.
+In every case that fails, the failure propagates out of the node. A provider span does not depend on what
+happens to the failure afterwards, and no fixture directive has a node body catch one.
 
-**llm-provider:** no new fixture, since a SHOULD NOT is not asserted. At acceptance every fixture's
-`error_message_mentions` is checked for a quoted value. A first look finds only locations, property names and
-type names.
+**Changed:** fixture 124's default-posture case, and both of fixture 131's cases, which run the default
+posture, gain an `exception_event` asserting the exception type present and the message and stack trace
+absent.
+
+**llm-provider:** no new fixture, since a SHOULD NOT is not asserted. Every llm-provider fixture's
+`error_message_mentions` was checked for a quoted value, and they name only locations, property names and type
+names.
 
 **conformance-adapter:** the `exception_event` sub-key above.
 
 ## Versioning
 
-MINOR. Three changes are visible:
+MINOR. Four changes are visible:
 
 - **Under the default posture, a failed provider span's exception event loses its message and stack trace.** A
   caller who reads exception text in the OTel backend sets the flag to `false` on the OTel observer, which also
@@ -218,6 +234,8 @@ MINOR. Three changes are visible:
 - **A tool span's status description is its `error.type` value**, in an implementation that wrote the message
   there.
 - **With the flag `false`, a long provider-span exception message or stack trace is truncated** at the cap.
+- **A failed embedding or rerank span carries `openarmature.error.category`**, with the category as its status
+  description, in an implementation that did not write them.
 
 An implementation that records the provider-span exception through an SDK helper that renders the message and
 stack trace itself has to write the event's attributes directly, so it can omit or cap them.
