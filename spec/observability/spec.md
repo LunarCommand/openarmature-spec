@@ -470,7 +470,8 @@ A span's OTel status is set as follows:
 
 When a span is set to `ERROR`, an OTel exception event MUST be recorded on the span carrying the
 exception's class name and message; the exception's stack trace SHOULD be attached when the
-language's OTel SDK supports it.
+language's OTel SDK supports it. The next paragraph is an exception to this rule: it withholds the
+message and the stack trace on a provider span when `disable_provider_payload` is `true`.
 
 On a provider span (the LLM, embedding, rerank and tool spans of §5.5), `disable_provider_payload`
 governs the message and the stack trace (§5.5.4). With the flag `true`, the event MUST carry the

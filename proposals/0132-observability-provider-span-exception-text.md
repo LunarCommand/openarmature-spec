@@ -97,7 +97,12 @@ defaults agree, since Langfuse already withholds the message by default.
 ### observability §4.2: provider spans
 
 The exception-event paragraph ("When a span is set to `ERROR`, an OTel exception event MUST be recorded on the
-span carrying the exception's class name and message ...") gains:
+span carrying the exception's class name and message ...") gains a closing sentence:
+
+> The next paragraph is an exception to this rule: it withholds the message and the stack trace on a provider
+> span when `disable_provider_payload` is `true`.
+
+A new paragraph follows it:
 
 > On a provider span (the LLM, embedding, rerank and tool spans of §5.5), `disable_provider_payload` governs
 > the message and the stack trace (§5.5.4). With the flag `true`, the event MUST carry the exception's class
@@ -107,7 +112,7 @@ span carrying the exception's class name and message ...") gains:
 OTel's exception convention requires `exception.message` only when `exception.type` is absent, so an event
 that carries only the type is valid.
 
-A new paragraph follows it:
+A second new paragraph follows:
 
 > **Failed provider spans.** A failed provider span's status is `ERROR`. Its status description is a
 > classification under every posture, and MUST NOT be the exception message. A failed LLM, embedding or
