@@ -17,6 +17,8 @@ prompt-context binding, surfacing on the graph-engine §6 `LlmFailedEvent.token_
 - observability §11.2 — the exceeded Counter + `.utilization` Histogram fire on the failure event when a
   budget was exceeded, "keeping coverage aligned with the `token.usage` instrument" (which also records
   on the `structured_output_invalid` failure, fixture 125).
+- observability §4.2 / §5.5.4: both cases run the default posture, so the LLM span's exception event
+  carries `exception.type` without `exception.message` or `exception.stacktrace` (proposal 0132).
 - observability §5.5.7 / proposal 0082 — the `structured_output_invalid` response-side surface
   (`usage`, `finish_reason`) the budget evaluation reads; `usage` null for `provider_unavailable`
   (fixture 122).

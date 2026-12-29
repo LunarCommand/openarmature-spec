@@ -9,7 +9,7 @@ lifecycle and the proposal template.
 |------|---------------------------------------------|---------------------|----------|-----------------|------------|
 | [0134](proposals/0134-llm-provider-openai-cache-breakpoint-lifetime.md) | OpenAI cache breakpoints carry no lifetime | llm-provider | Accepted | Shipped (0.19.0)| —          |
 | [0133](proposals/0133-llm-provider-anthropic-gemini-request-mapping.md) | Anthropic and Gemini requests: managed keys, parallel tool calls and tool errors | llm-provider | Draft | —               | —          |
-| [0132](proposals/0132-observability-provider-span-exception-text.md) | Provider-span exception text under the payload flag | observability | Draft | —               | —          |
+| [0132](proposals/0132-observability-provider-span-exception-text.md) | Provider-span exception text under the payload flag | observability | Accepted | Pending         | —          |
 | [0131](proposals/0131-observability-retry-attempts.md) | A retried call's attempts on the record | observability | Accepted | Pending         | —          |
 | [0130](proposals/0130-llm-provider-call-retry-refinements.md) | Call-level retry refinements: an accept hook, re-ask results and retry reasons | llm-provider | Accepted | Pending         | —          |
 | [0129](proposals/0129-llm-provider-prompt-caching.md) | Prompt caching across providers | llm-provider | Accepted | Partial (0.19.0)| —          |
@@ -103,7 +103,7 @@ lifecycle and the proposal template.
 | [0041](proposals/0041-observability-langfuse-metadata-key-collision.md) | Reserve OA-emitted Langfuse metadata keys | observability | Accepted | Shipped (0.11.0)| —          |
 | [0040](proposals/0040-observability-mid-invocation-metadata-open-span-update.md) | Mid-invocation metadata open-span update | observability | Accepted | Shipped (0.11.0)| —          |
 | [0039](proposals/0039-observability-caller-supplied-invocation-id.md) | Caller-supplied `invocation_id` | observability | Accepted | Shipped (0.11.0)| —          |
-| [0038](proposals/0038-llm-provider-google-gemini-mapping.md) | Google Gemini wire-format mapping | llm-provider  | Accepted | Pending         | —          |
+| [0038](proposals/0038-llm-provider-google-gemini-mapping.md) | Google Gemini wire-format mapping | llm-provider  | Accepted | Partial (0.19.0)| —          |
 | [0037](proposals/0037-llm-provider-anthropic-messages-mapping.md) | Anthropic Messages wire-format mapping | llm-provider  | Accepted | Partial (0.18.0)| —          |
 | [0036](proposals/0036-graph-engine-fan-out-collection-reducers.md) | Fan-out collection reducers | graph-engine  | Accepted | Shipped (0.10.0)| —          |
 | [0035](proposals/0035-observability-langfuse-graph-topology-fixtures.md) | Langfuse graph-topology fixtures | observability | Accepted | Shipped (0.10.0)| —          |

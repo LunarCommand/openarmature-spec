@@ -520,6 +520,24 @@ response-side clause.
 
 ## observability
 
+### 0132: provider-span exception text under the payload flag
+
+- **Whether the typed failure event should carry a stack trace.** [still-relevant]:
+  with `disable_provider_payload` on, a provider span's exception event drops
+  its stack trace, and the typed failure event carries the message but no trace.
+  So a provider failure the node body catches has no surface that carries its
+  stack trace under the default posture. Nobody has asked for one, and the flag
+  can be turned off on the OTel observer.
+- **Whether an attempt record should carry the attempt's exception message.**
+  [still-relevant]: a call emits one terminal event, so an attempt that a retry
+  follows has no failure event. With `disable_provider_payload` on, its message
+  goes to the caller's `on_retry` callback, and for a structured-output failure
+  to the `reask` builder, and to no event or backend. When the builder then
+  raises, no further request is sent and `on_retry` does not fire either. The
+  attempt's record in graph-engine §6's `attempts` carries the error category. A
+  message there would also reach the Langfuse Generation's `call_attempts`, so
+  it would need the payload flag.
+
 ### 0131: a retried call's attempts on the record
 
 - **Whether an attempt record should carry the attempt's request settings.**
@@ -635,7 +653,7 @@ response-side clause.
   **where** a definition may live but deliberately left this population alone,
   since identifying which keys are genuinely directives needs the
   open-versus-closed vocabulary question it put out of scope. The node-level
-  `calls_tool` block remains the sharpest instance: nine fixtures declare it, and
+  `calls_tool` block remains the sharpest instance: many fixtures declare it, and
   neither it nor any of its five sub-keys (`tool_name`, `tool_call_id`,
   `arguments`, `mock_tool`, `stores_result_in`) is defined anywhere, while two
   sections cite `mock_tool` as though one of them were.
@@ -669,8 +687,8 @@ response-side clause.
   twice. An earlier revision called the arm **blocked** on `calls_tool` and
   `mock_tool` being undefined in conformance-adapter §5; that was corrected in
   v0.118.1 after the Python implementation retracted its half. Those directives
-  are still undefined and still tracked separately, but nine fixtures rest on
-  the vocabulary and fixture 098 case 2 already drove `mock_tool: {raises: ...}`
+  are still undefined and still tracked separately, but other fixtures rest
+  on the vocabulary and fixture 098 case 2 already drove `mock_tool: {raises: ...}`
   into a Langfuse Tool observation, so it never blocked anything.
 
   This entry then predicted the arm would close "with the change that documents
@@ -721,7 +739,7 @@ response-side clause.
   exists: `calls_llm_from_wrapper` has no embedding, rerank or tool counterpart.
   That is the real constraint. It is **not** blocked on `calls_tool` being
   undefined, which an earlier revision of this entry claimed; the tool-call
-  machinery is in use by nine fixtures.
+  machinery is already in use across the observability fixtures.
 
 - **Whether the structural-resolution rule should be stated once in §4.3**
   rather than appended to §5.5. [candidate-for-new-proposal] — §4.3 owns the
@@ -1317,8 +1335,9 @@ These are the questions the 0127 audit found. The capability questions are left 
 
 - **A narrower control for callers who triage failures in Langfuse alone.** `disable_provider_payload` now
   withholds a failed observation's `error_message` along with the request and response payload. A caller who
-  wants the exception text but not the transcript has no way to say so, and reads failure detail from their
-  OTel backend instead. Whether to offer a narrower control is left open rather than pre-empted.
+  wants the exception text but not the transcript has no way to say so, and reads failure detail from the
+  typed failure event's `error_message` instead, since 0132 withholds it from the OTel provider span by
+  default too. Whether to offer a narrower control is left open rather than pre-empted.
   `[candidate-for-new-proposal]`
 - **The standing register for newly harvested Langfuse fields.** §8.4's exhaustive-mapping rule means a
   harvested field is either mapped (and gated) or forbidden. Any future capability wanting to surface a new

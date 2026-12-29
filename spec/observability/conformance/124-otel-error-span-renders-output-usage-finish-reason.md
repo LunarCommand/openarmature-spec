@@ -26,15 +26,16 @@ the §4.2 exception event. Runs the fixture-120 truncation case through the OTel
    and `openarmature.llm.usage.{prompt,completion,total}_tokens`.
 2. `otel_error_span_payload_disabled_redacts_output_keeps_usage_finish_reason` — The same failure
    with the default `disable_provider_payload = true`. `openarmature.llm.output.content` is absent,
-   while `openarmature.llm.finish_reason`, the `openarmature.llm.usage.*` attributes, the `ERROR`
-   status, and the recorded exception are unchanged.
+   while `openarmature.llm.finish_reason`, the `openarmature.llm.usage.*` attributes and the `ERROR`
+   status are unchanged. The exception event keeps `exception.type` and drops `exception.message` and
+   `exception.stacktrace` (§5.5.4, proposal 0132).
 
 **What passes:**
 
 - Case 1: the error span carries the response-side surface on the success-path attribute names,
   with `ERROR` status + exception event preserved.
 - Case 2: `output.content` is suppressed under the payload-disabled flag; `finish_reason`, the
-  `usage.*` attributes, the `ERROR` status, and the exception event survive.
+  `usage.*` attributes, the `ERROR` status, and the exception event survive, the event with its type only.
 
 **What fails:**
 
@@ -45,4 +46,5 @@ the §4.2 exception event. Runs the fixture-120 truncation case through the OTel
 - The span status drops to `OK`, or the exception event is omitted, when the response attributes
   populate (status / exception are unchanged).
 - Case 2: `finish_reason` or `usage.*` is suppressed along with `output.content` (only the payload
-  attribute is gated), or `output.content` survives the payload-disabled flag.
+  attribute and the exception text are gated), or `output.content`, `exception.message` or
+  `exception.stacktrace` survives the payload-disabled flag.

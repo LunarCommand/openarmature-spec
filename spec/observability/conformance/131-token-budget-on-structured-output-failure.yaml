@@ -129,6 +129,13 @@ cases:
                   status: ERROR
                   status_description: "structured_output_invalid"
                   exception_recorded: true
+                  exception_event:
+                    # The default posture withholds the exception text (§5.5.4).
+                    attributes:
+                      exception.type: "<any-string>"
+                    attributes_absent:
+                      - exception.message
+                      - exception.stacktrace
                   attributes:
                     openarmature.error.category: "structured_output_invalid"
                     openarmature.prompt.token_budget.input_max_tokens: 10
@@ -261,6 +268,13 @@ cases:
                   status: ERROR
                   status_description: "provider_unavailable"
                   exception_recorded: true
+                  exception_event:
+                    # The default posture withholds the exception text (§5.5.4).
+                    attributes:
+                      exception.type: "<any-string>"
+                    attributes_absent:
+                      - exception.message
+                      - exception.stacktrace
                   attributes:
                     openarmature.error.category: "provider_unavailable"
                   attributes_absent:

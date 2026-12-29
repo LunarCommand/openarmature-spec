@@ -94,7 +94,7 @@ keeps the truncation assertions from passing against an observation that emitted
 Case 6 closes §8.7's fourth arm, so all four of the Generation, Embedding, Tool and Retriever
 counterparts (§8.4.5 to §8.4.7) are now gated.
 
-The machinery it needs already existed: eight other fixtures declare `calls_tool`, and fixture 098 case 2 drives
+The machinery it needs already existed: other fixtures declare `calls_tool`, and fixture 098 case 2 drives
 `mock_tool: {raises: ...}` into a Langfuse Tool observation asserting `error_message`. An earlier version of
 this note called the arm **blocked** on that vocabulary being undefined in conformance-adapter §5, which was
 corrected in v0.118.1. The directives are undefined and that is tracked separately; they were never a

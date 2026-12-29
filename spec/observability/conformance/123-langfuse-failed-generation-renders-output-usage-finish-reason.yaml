@@ -166,7 +166,7 @@ cases:
                 # error_type's contract permits null when no impl-side type exists
                 # (fixture 073). Asserting <any-string> would over-constrain it.
                 # THE LEAK PROPOSAL 0118 CLOSES. A structured_output_invalid
-                # exception message commonly quotes the model output that failed
+                # exception message can quote the model output that failed
                 # validation, so redacting generation.output while emitting the
                 # message would defeat the flag. Under the default posture BOTH
                 # must be withheld (§5.5.4).

@@ -38,8 +38,9 @@ the invariant can lower it further.
 [§5.5.4](capabilities/observability.md#554-opt-out-flags) defines three flags on the OpenTelemetry observer.
 Two of them, `disable_llm_spans` and `disable_provider_payload`, exist **twice**: the Langfuse observer carries
 its own copy, set independently, because the two backends make their own emission decisions from the same
-source event. So `disable_provider_payload` on the OpenTelemetry observer governs span attributes, while the
-Langfuse observer's copy governs Langfuse fields, including the failed-call error message.
+source event. So the OpenTelemetry observer's `disable_provider_payload` governs the payload span attributes
+and the exception text on provider spans, while the Langfuse observer's copy governs Langfuse fields,
+including `error_message`.
 `disable_genai_semconv` is the exception: §8.9 makes it meaningful only to the OpenTelemetry observer, since
 the GenAI semantic conventions have no Langfuse-side equivalent. The state knob
 and its two hooks are Langfuse-only
@@ -50,7 +51,7 @@ the flag on both observers.
 
 | Control | Default | Effect |
 |---|---|---|
-| `disable_provider_payload` | `True` (payload off) | Suppresses the provider transcript: prompts, completions, tool arguments and results, embedding inputs, rerank query and documents, as span attributes and the equivalent Langfuse fields. On the Langfuse observer's copy, also withholds a failed call's harvested exception text (`error_message`), leaving `error_type` and the error category. |
+| `disable_provider_payload` | `True` (payload off) | Suppresses the provider transcript: prompts, completions, tool arguments and results, embedding inputs, rerank query and documents, as span attributes and the equivalent Langfuse fields. Also withholds a failed call's exception text, leaving the error type and the error category: `error_message` on the Langfuse observer's copy, and the message and stack trace of a provider span's exception event on the OpenTelemetry observer's. |
 | `disable_state_payload` | `True` (payload off) | Suppresses the Langfuse Trace's `input` / `output` carrying raw application state. The minimal stub applies instead. |
 | `trace_input_from_state` / `trace_output_from_state` | not supplied | Caller hooks turning state into a domain-shaped summary. A supplied hook returning non-null emits **regardless** of `disable_state_payload`. |
 | `disable_genai_semconv` | `False` (attributes on) | Suppresses the GenAI semantic-convention attributes, leaving `openarmature.*` attributes only. For when an external library is the canonical GenAI emitter. |
@@ -91,7 +92,7 @@ Not everything OpenArmature writes is developer-controllable, and the reasons di
 |---|---|---|
 | Provider payload | yes | `disable_provider_payload`. Also drives the invariant's construction-time raise or suppress. |
 | Trace state payload | yes | `disable_state_payload`, or a supplied hook. Suppression forces the minimal stub. |
-| A failed call's `error_message` | yes | The Langfuse observer's `disable_provider_payload` covers the harvested exception text, so the default posture withholds it. Full exception detail still reaches your OpenTelemetry backend through `record_exception` (see *Exception text on the OpenTelemetry side* below). When the flag permits it, the message is also subject to the observer's payload byte cap (§5.5.5 / §8.7), and the Langfuse observer's own cap governs. A `structured_output_invalid` message lists every violation the content commits (llm-provider §7), so it can be long and can quote values from the content. On the OpenTelemetry side, the process-wide `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT` bounds the recorded exception text when the span-specific `OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT` is unset. |
+| A failed call's exception text (`error_message`) | yes | Each observer's own `disable_provider_payload` covers it, so the default posture withholds it from both backends: `error_message` in Langfuse, and the message and stack trace on the OpenTelemetry provider span (see *Exception text on the OpenTelemetry side* below, which also covers the node span). When a flag permits the text, that observer's own payload byte cap applies (§5.5.5 / §8.7). A `structured_output_invalid` message lists every violation the content commits (llm-provider §7), so it can be long. It should not quote values from the content, but the spec does not forbid it. The typed failure event carries the message of the failure a call reports. |
 | A failed call's `error_type` | no, by design | A classification token (a vendor code or exception class name), not harvested text, so no flag withholds it. It is an optional field: where the provider supplies no type it may legitimately be absent. Where it is present it is the only failure discriminator on a Tool observation, which has no error category. |
 | The error **category** (`level` / `statusMessage`) | not applicable | Not payload. Retained even where the message beside it is omitted. |
 | Caller-attached dimensions: `correlation_id`, `session_id`, the promoted `userId`, trace name, caller metadata | not applicable | Exempt by design. The caller attached these deliberately as observability dimensions and owns their content; they are cross-backend join keys, so the framework must not suppress or refuse on account of them. |
@@ -110,34 +111,42 @@ therefore governed by the knobs and the invariant, or it is not written.
 
 ## Exception text on the OpenTelemetry side
 
-The OpenTelemetry observer's `disable_provider_payload` removes payload *attributes* from spans. It
-does not touch the exception OpenArmature records on a failed span
-([§5.5.4](capabilities/observability.md#554-opt-out-flags)).
-[§4.2](capabilities/observability.md#42-status-mapping) requires that record to carry the
-exception's message, and the spec treats the OpenTelemetry span as the place full exception detail
-goes.
+The OpenTelemetry observer's `disable_provider_payload` covers a failed provider call's exception
+text as well as the payload attributes
+([§5.5.4](capabilities/observability.md#554-opt-out-flags)). When an LLM, embedding, rerank or tool
+call fails, its span records an exception event. With the flag on, which is the default, the event
+carries the exception type and leaves out the message and the stack trace. The span's status
+description is a classification whatever the flag says: the error category, or the error type on a
+tool span ([§4.2](capabilities/observability.md#42-status-mapping)).
 
-That matters when payload is split between backends: on in Langfuse, and off on the OpenTelemetry
-observer so that no model text reaches the application's backend. A failed provider call can still
-put model text there, in two places:
+So with payload on in Langfuse and off on the OpenTelemetry observer, a failed provider call puts no
+exception text on its OpenTelemetry span. The message is still on the typed failure event, as
+`error_message`, where an observer of your own can read it. An attempt that a call-level retry follows
+with another has no failure event of its own. Its exception goes to the retry configuration's `on_retry`
+callback. To see the message in the OpenTelemetry backend, set the flag to `False` on that observer. That
+turns on the payload attributes there too, and the message and stack trace are then capped like other
+payload.
 
-- **The provider span's exception message.** For a `structured_output_invalid` failure it lists the
-  violations, and it can quote values from the model's output.
-- **The node span's recorded exception**, when the failure propagates. Its stack trace can include
-  the error that carried the model's output.
+The flag does not reach any other span. A node, subgraph or invocation span records its exception in
+full. When a provider failure leaves the node body, that record can carry the provider error's
+message, and its stack trace can include the error that carried the model's output. This can happen
+even when middleware around the node, such as failure isolation, then catches the failure.
 
-If that backend must not receive model text, strip the exception's message and stack trace before
-export. Use a span processor on the tracer provider OpenArmature's spans go through, where your
-implementation lets you add one, or a processor in an OpenTelemetry Collector in front of the
-backend. The exception type and the span's error status remain, so failures stay countable and
-searchable.
+If that backend must not receive model text, strip `exception.message` and `exception.stacktrace`
+from the exception events on those spans before export. Use a span processor on the tracer provider
+OpenArmature's spans go through, where your implementation lets you add one, or a processor in an
+OpenTelemetry Collector in front of the backend. The exception type and the span's error status
+remain, so failures stay countable and searchable. The process-wide
+`OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT` bounds this text, but does not remove it, when the span-specific
+`OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT` is unset.
 
 ## Where the normative text lives
 
 - [§4.2 *Status mapping*](capabilities/observability.md#42-status-mapping): the exception a failed
-  span records.
+  span records, and a failed provider span's status description.
 - [§5.5.4 *Opt-out flags*](capabilities/observability.md#554-opt-out-flags): the OpenTelemetry
-  observer flags, their defaults, and the exact attribute set each suppresses.
+  observer flags, their defaults, and the exact attribute set each suppresses, including the exception
+  text on provider spans.
 - [§6 *Driving span lifecycle*](capabilities/observability.md#6-driving-span-lifecycle): the
   payload-leak invariant, covering provider isolation, the raise and suppress arms, and the shared-provider
   acknowledgment.
@@ -145,5 +154,5 @@ searchable.
   the state knob, both hooks, the precedence order, and the minimal stub.
 - [§8.4 *Attribute mapping table*](capabilities/observability.md#84-attribute-mapping-table): the
   per-observation mappings, including where each failed call's error fields land.
-- Conformance fixtures `157`, `158`, and `159` under `spec/observability/conformance/`: the
+- Conformance fixtures `157`, `158`, `159` and `167` under `spec/observability/conformance/`: the
   executable form of the isolation and payload-gating behaviour.
