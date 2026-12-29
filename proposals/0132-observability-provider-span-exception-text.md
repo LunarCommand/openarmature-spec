@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Author:** Chris Colinsky
 - **Created:** 2026-12-13
-- **Accepted:** 2026-12-26
+- **Accepted:** 2026-12-29
 - **Targets:**
   - spec/observability/spec.md: modifies §4.2 (on a provider span, `disable_provider_payload` governs the
     exception event's message and stack trace; a failed provider span's status description is a
